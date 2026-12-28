@@ -255,7 +255,8 @@ private final class CaptureSessionBridge: NSObject, ARSessionDelegate, @unchecke
     // Read on demand so a busy UI cannot queue copies of previous clouds.
     private var guide = CaptureGuide()
     var latestGuide: CaptureGuide { lock.withLock { guide } }
-    private var lastTimestamp = -Double.infinity
+    private var nextCandidate = -Double.infinity
+    private var previousFrame: (pose: simd_float4x4, timestamp: TimeInterval)? // Delegate queue only.
     private var orientationMatches = true
     private var confirmingDiscard = false
     private var lastGuidance = -Double.infinity
@@ -302,6 +303,9 @@ private final class CaptureSessionBridge: NSObject, ARSessionDelegate, @unchecke
             }
         }
         let pose = frame.camera.transform
+        let cvPose = CaptureGeometry.cvCameraToWorld(arCameraToWorld: pose)
+        let previous = previousFrame
+        previousFrame = tracking == "Normal" ? (cvPose, frame.timestamp) : nil
         let decision: Decision = lock.withLock {
             guard accepting, !cancelled, !confirmingDiscard, count < recorder.settings.maxFrames else { return .skip }
             let announce = frame.timestamp-lastGuidance >= 0.5
@@ -314,10 +318,9 @@ private final class CaptureSessionBridge: NSObject, ARSessionDelegate, @unchecke
                 lastGuidance = frame.timestamp
                 return .advise(advice)
             }
-            let walkthrough = recorder.settings.isWalkthrough
-            guard !busy, frame.timestamp-lastTimestamp >= (walkthrough ? 0.65 : 0.45) else { return .skip }
+            guard !busy, frame.timestamp >= nextCandidate else { return .skip }
             lastGuidance = frame.timestamp
-            lastTimestamp = frame.timestamp
+            nextCandidate = frame.timestamp + (recorder.settings.isWalkthrough ? 0.65 : 0.45)
             return .consider(guide)
         }
         let latest: CaptureGuide
@@ -328,16 +331,26 @@ private final class CaptureSessionBridge: NSObject, ARSessionDelegate, @unchecke
             return
         case .consider(let guide): latest = guide
         }
-        let cvPose = CaptureGeometry.cvCameraToWorld(arCameraToWorld: pose)
         let k = frame.camera.intrinsics
+        let intrinsics = SIMD4(k[0,0], k[1,1], k[2,0], k[2,1])
         let size = SIMD2(CVPixelBufferGetWidth(frame.capturedImage), CVPixelBufferGetHeight(frame.capturedImage))
-        let overlap = latest.overlap(pose: cvPose, intrinsics: SIMD4(k[0,0], k[1,1], k[2,0], k[2,1]), size: size)
+        let overlap = latest.overlap(pose: cvPose, intrinsics: intrinsics, size: size)
         if let overlap, overlap < 0.25 {
             publish(tracking: "Low overlap", guidance: "Move back until more of the last view is visible.", overlap: overlap)
             return
         }
         if let note = latest.motionAdvice(pose: cvPose, settings: recorder.settings) {
             publish(tracking: tracking, guidance: note, overlap: overlap)
+            return
+        }
+        let features = frame.rawFeaturePoints?.points ?? []
+        if let previous, CapturePixels.likelyMotionBlur(
+            previous: previous.pose, current: cvPose, interval: frame.timestamp - previous.timestamp,
+            exposure: frame.camera.exposureDuration, intrinsics: intrinsics, size: size,
+            longEdge: recorder.settings.longEdge, points: features
+        ) {
+            nextCandidate = frame.timestamp + 0.15
+            publish(tracking: "Too fast", guidance: "Pause briefly or add light for a sharper view.", overlap: overlap)
             return
         }
         let admitted = lock.withLock {
@@ -351,7 +364,7 @@ private final class CaptureSessionBridge: NSObject, ARSessionDelegate, @unchecke
         for column in 0..<4 { for row in 0..<4 { orientationError = max(orientationError,abs(inverseView[column][row]-pose[column][row])) } }
         let payload = CapturePayload(color:frame.capturedImage,depth:frame.sceneDepth?.depthMap,confidence:frame.sceneDepth?.confidenceMap,
             intrinsics:frame.camera.intrinsics,arCameraToWorld:pose,timestamp:frame.timestamp,
-            featurePoints:frame.sceneDepth == nil ? Array(frame.rawFeaturePoints?.points.prefix(20_000) ?? []) : [],landscapePoseError:orientationError)
+            featurePoints:frame.sceneDepth == nil ? Array(features.prefix(20_000)) : [],landscapePoseError:orientationError)
         processingQueue.async {
             guard !self.isCancelled else { return }
             if let issue = CapturePixels.issue(payload.color) {

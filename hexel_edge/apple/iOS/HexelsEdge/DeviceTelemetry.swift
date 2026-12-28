@@ -67,6 +67,6 @@ enum PlatformDeviceState {
             batteryState: state, thermalState: thermal, lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
             footprintBytes: footprint,
             gpuBytes: gpuBytes, stepMilliseconds: stepMilliseconds, elapsedSeconds: elapsedSeconds,
-            availableMemoryBytes: includeMemory ? UInt64(os_proc_available_memory()) : (previous?.availableMemoryBytes ?? 0))
+            availableMemoryBytes: UInt64(os_proc_available_memory()))
     }
 }

@@ -514,7 +514,7 @@ final class EdgeModel: ObservableObject {
                     }
                     let batch = personal && liveInspection ? 1 : (personal && currentStep >= 2_000 ? 4 : 10)
                     let snapshot = try await worker.trainBatch(steps: min(batch, remaining, 100_000 - (currentStep - runStartStep)),
-                                                               nativeDetail: nativeDetail, live: personal && selectedTrainingViewCount >= 2)
+                                                               nativeDetail: nativeDetail, inspecting: liveInspection)
                     currentStep = snapshot.step
                     if Date().timeIntervalSince(lastUIUpdate) >= 0.5 || currentStep == requestedGoal {
                         try apply(snapshot); lastUIUpdate = Date()

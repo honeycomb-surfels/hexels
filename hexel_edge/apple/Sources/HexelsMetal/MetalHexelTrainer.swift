@@ -274,18 +274,26 @@ public final class MetalHexelTrainer {
     /// order preserves the reference's ID tiebreak, including signed zero.
     private static func sortByDepth(_ keys: inout [UInt64]) {
         guard keys.count > 256 else { keys.sort(); return }
+        var next = [Int](repeating: 0, count: 4 * 256)
+        for key in keys {
+            next[Int((key >> 32) & 255)] += 1
+            next[256 + Int((key >> 40) & 255)] += 1
+            next[512 + Int((key >> 48) & 255)] += 1
+            next[768 + Int(key >> 56)] += 1
+        }
         var scratch = [UInt64](repeating: 0, count: keys.count)
-        for shift in stride(from: 32, to: 64, by: 8) {
-            var next = [Int](repeating: 0, count: 256)
-            for key in keys { next[Int((key >> shift) & 255)] += 1 }
+        for pass in 0..<4 {
+            let base = pass * 256, shift = 32 + pass * 8
             var start = 0
-            for index in next.indices {
+            for index in base..<(base + 256) {
                 let count = next[index]
+                if count == keys.count { break }
                 next[index] = start
                 start += count
             }
+            if start == 0 { continue }
             for key in keys {
-                let digit = Int((key >> shift) & 255)
+                let digit = base + Int((key >> shift) & 255)
                 scratch[next[digit]] = key
                 next[digit] += 1
             }
@@ -1004,16 +1012,33 @@ public final class MetalHexelTrainer {
             }
         }
         sites.sort { $0.score > $1.score }
-        // A front-facing patch just ahead of the supported depth can receive
-        // gradients straight away. Its footprint is measured in image pixels.
-        let q = simd_quatf(simd_float3x3(columns: (camera.right, camera.down, camera.forward))).normalized
+        let basis = simd_quatf(simd_float3x3(columns: (camera.right, camera.down, camera.forward))).normalized
         let k = camera.intrinsics
         var result = [Replacement]()
         for (offset, site) in zip(unused.prefix(count), sites) {
-            let p = site.index, z = depth[p].x * 0.995
+            let p = site.index, z = depth[p].x
             let u = (Float(p % w) - k[2]) / k[0], v = (Float(p / w) - k[3]) / k[1]
-            let center = camera.origin + z * (camera.forward + u * camera.right + v * camera.down)
-            let scaleU = log(2.5 * z / k[0]), scaleV = log(2.5 * z / k[1])
+            let ray = camera.forward + u * camera.right + v * camera.down
+            var q = basis, distance = z * 0.995
+            var footprint = SIMD2<Float>(2.5 * distance / k[0], 2.5 * distance / k[1])
+            func slope(_ stride: Int, _ focal: Float) -> Float? {
+                let a = depth[p - stride], b = depth[p + stride]
+                guard min(a.y, b.y) > 0.5, max(abs(a.x - z), abs(b.x - z)) <= 0.04 * z else { return nil }
+                let left = z / a.x, right = z / b.x
+                guard abs(left + right - 2) * focal < 0.5 else { return nil }
+                return (right - left) * focal / 4
+            }
+            if let dx = slope(2, k[0]), let dy = slope(2 * w, k[1]) {
+                let normal = simd_normalize(SIMD3(dx, dy, 1 - dx * u - dy * v))
+                if normal.z > 0.5 && simd_dot(normal, simd_normalize(SIMD3(u, v, 1))) > 0.5 {
+                    q = basis * simd_quatf(from: SIMD3(0, 0, 1), to: normal)
+                    distance = z
+                    footprint.x = 2.5 * z / k[0] * min(2, simd_length(camera.right - dx * ray))
+                    footprint.y = 2.5 * z / k[1] * min(2, simd_length(camera.down - dy * ray))
+                }
+            }
+            let center = camera.origin + distance * ray
+            let scaleU = log(footprint.x), scaleV = log(footprint.y)
             guard abs(scaleU) < 39, abs(scaleV) < 39,
                   center.x.isFinite, center.y.isFinite, center.z.isFinite else { continue }
             let color = simd_clamp(target[p], SIMD4<Float>.zero, SIMD4<Float>(repeating: 1))
@@ -1041,23 +1066,23 @@ public final class MetalHexelTrainer {
         let targetBuffer = try trainingWorkspace?.target ?? output(camera: camera)
         let forward = try encodeCommand { encode($0,pipeline:renderPipeline,ids:ids,offsets:offsets,uniforms:&uniforms,output:image) }
         let pixelGradient: MTLBuffer
-        let photometric: MTLCommandBuffer?
         if let imageLoss {
             pixelGradient = try trainingWorkspace?.gradient ?? output(camera: camera)
             let workspace = try trainingWorkspace?.moments ?? imageLoss.workspace(device: device, pixelCount: target.count)
             trainingWorkspace = TrainingWorkspace(pixelCount: target.count, image: image, target: targetBuffer,
                                                   gradient: pixelGradient, moments: workspace)
             peakAllocatedGPUBytes = max(peakAllocatedGPUBytes,device.currentAllocatedSize)
-            photometric = try encodeCommand { encoder in
-                imageLoss.encode(encoder: encoder, prediction: image, target: targetBuffer, width: camera.width,
-                                 height: camera.height, workspace: workspace, gradient: pixelGradient, smoothLoss: smoothLoss)
-            }
         } else {
             pixelGradient = targetBuffer
-            photometric = nil
         }
-        let backward = try encodeCommand {
-            encode($0,pipeline:backwardPipeline,ids:ids,offsets:offsets,uniforms:&uniforms,output:image,
+        let backward = try encodeCommand { encoder in
+            if let imageLoss, let trainingWorkspace {
+                imageLoss.encode(encoder: encoder, prediction: image, target: targetBuffer, width: camera.width,
+                                 height: camera.height, workspace: trainingWorkspace.moments,
+                                 gradient: pixelGradient, smoothLoss: smoothLoss)
+                encoder.memoryBarrier(scope: .buffers)
+            }
+            encode(encoder,pipeline:backwardPipeline,ids:ids,offsets:offsets,uniforms:&uniforms,output:image,
                    target:pixelGradient,imageGradientProvided:imageLoss != nil,samplePhase:samplePhase)
         }
         // These commands share tracked buffers on one queue. Submit them in order
@@ -1069,11 +1094,10 @@ public final class MetalHexelTrainer {
             targetBuffer.contents().copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
         }
         memset(gradientBuffer.contents(),0,gradientBuffer.length)
-        photometric?.commit(); backward.commit()
+        backward.commit()
         backward.waitUntilCompleted()
         lastForwardGPUSeconds = try completedGPUSeconds(forward)
         lastBackwardGPUSeconds = try completedGPUSeconds(backward)
-        if let photometric { lastBackwardGPUSeconds += try completedGPUSeconds(photometric) }
         peakAllocatedGPUBytes = max(peakAllocatedGPUBytes,device.currentAllocatedSize)
         var sum: Double = 0
         if imageLoss != nil {

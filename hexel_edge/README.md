@@ -34,4 +34,4 @@ Backups include photos and are unencrypted.
 Hexel Edge uses the [Honeycomb-Surfels](https://arxiv.org/abs/2610.37668)
 representation by Prakhar Kaushik, Soumava Paul, and Alan Yuille.
 
-[Citation](CITATION.cff) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY.md)
+[Citation](CITATION.cff) · [License](LICENSE) · [Third-party notices](THIRD_PARTY.md)

@@ -111,6 +111,32 @@ private enum CheckError: Error { case failed(String) }
         try expect(CapturePixels.issue(sharp) == nil, "A crisp edge with identical contrast is admitted")
     }
 
+    private static func motionBlurChecks() throws {
+        let scene = (0..<16).map { SIMD3<Float>(Float($0 % 4) * 0.1, Float($0 / 4) * 0.1, 2) }
+        var moved = matrix_identity_float4x4
+        moved.columns.3.x = 0.02
+        func blurred(_ pose: simd_float4x4, exposure: Double = 1.0 / 120, interval: Double = 1.0 / 60,
+                     edge: Int = 1280, points: [SIMD3<Float>] = scene) -> Bool {
+            CapturePixels.likelyMotionBlur(previous: matrix_identity_float4x4, current: pose,
+                interval: interval, exposure: exposure, intrinsics: SIMD4(1200, 1200, 960, 540),
+                size: SIMD2(1920, 1080), longEdge: edge, points: points)
+        }
+        try expect(blurred(moved), "Reject a fast pan across the scene")
+        try expect(!blurred(moved, exposure: 1.0 / 480), "Short exposures freeze the same motion")
+        try expect(!blurred(moved, edge: 640), "Small saved images tolerate more sensor movement")
+        try expect(!blurred(matrix_identity_float4x4, exposure: 1.0 / 30), "A steady dim view remains eligible")
+        try expect(!blurred(moved, interval: 0.45) && !blurred(moved, exposure: .nan),
+                   "Stale poses and missing exposure data defer to image checks")
+        let behind = scene.map { SIMD3($0.x, $0.y, -2) }
+        try expect(!blurred(moved, points: behind + scene.prefix(7)), "Only visible features support a rejection")
+        let turn = simd_float4x4(simd_quatf(angle: -0.01, axis: SIMD3(0, 1, 0)))
+        try expect(blurred(turn), "Rotation alone can smear the scene")
+        var orbit = turn
+        orbit.columns.3 = moved.columns.3
+        let near = scene.prefix(4).map { SIMD3($0.x, $0.y, 0.5) }
+        try expect(!blurred(orbit, points: scene + near), "A tracked subject stays sharp despite foreground parallax")
+    }
+
     private static func rotationChecks(_ scratch: URL) throws {
         let color = try nv12(width: 8, height: 6, y: { x, y in UInt8(10 + y * 30 + x * 2) })
         let (depth, confidence) = try depthBuffers(width: 96, height: 72)
@@ -248,6 +274,7 @@ private enum CheckError: Error { case failed(String) }
     static func main() throws {
         try guidanceChecks()
         try frameQualityChecks()
+        try motionBlurChecks()
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("hexels-capture-checks-\(UUID().uuidString)",isDirectory:true)
         try FileManager.default.createDirectory(at:scratch,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:scratch) }

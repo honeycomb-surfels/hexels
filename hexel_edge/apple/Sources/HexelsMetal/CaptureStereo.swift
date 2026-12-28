@@ -58,6 +58,44 @@ public enum CaptureStereo {
         func worldPoint(x: Int, y: Int, z: Float) -> SIMD3<Float> {
             origin + basis * SIMD3((Float(x) - cx) * z / focal, (Float(y) - cy) * z / focal, z)
         }
+
+        func normal(x: Int, y: Int, depth: [Float], disparity: [Float]) -> SIMD3<Float> {
+            let i = y * width + x, d = disparity[i]
+            var slope = SIMD2(disparity[i + 1] - disparity[i - 1],
+                              disparity[i + width] - disparity[i - width]) * 0.5
+            var bias: Float = 0
+            let limit = max(1, 0.065 * d)
+            for pass in 0..<2 {
+                var sum = SIMD4<Float>.zero
+                var square = SIMD3<Float>.zero
+                var cross = SIMD2<Float>.zero
+                for dy in stride(from: -6, through: 6, by: 2) where y + dy >= 0 && y + dy < height {
+                    for dx in stride(from: -6, through: 6, by: 2) where x + dx >= 0 && x + dx < width {
+                        let j = i + dy * width + dx
+                        let delta = disparity[j] - d
+                        guard depth[j] > 0, abs(delta) <= limit else { continue }
+                        let p = SIMD2(Float(dx), Float(dy))
+                        let residual = delta - simd_dot(slope, p) - bias
+                        let w: Float = pass == 0 ? 1 : 1 / (1 + 4 * residual * residual)
+                        sum += w * SIMD4(p.x, p.y, delta, 1)
+                        square += w * SIMD3(p.x * p.x, p.x * p.y, p.y * p.y)
+                        cross += (w * delta) * p
+                    }
+                }
+                guard sum.w >= 8 else { break }
+                let mean = SIMD2(sum.x, sum.y) / sum.w
+                square -= SIMD3(mean.x * sum.x, mean.x * sum.y, mean.y * sum.y)
+                cross -= mean * sum.z
+                let det = square.x * square.z - square.y * square.y
+                guard det > sum.w * (square.x + square.z) else { break }
+                slope = SIMD2(square.z * cross.x - square.y * cross.y,
+                              square.x * cross.y - square.y * cross.x) / det
+                bias = sum.z / sum.w - simd_dot(slope, mean)
+            }
+            let offset = SIMD2(Float(x) - cx, Float(y) - cy)
+            let n = SIMD3(focal * slope, d + bias - simd_dot(slope, offset))
+            return simd_normalize(basis * -n)
+        }
     }
 
     /// Supports arbitrary input order. Supply training cameras only.
@@ -207,42 +245,16 @@ public enum CaptureStereo {
         observations.reserveCapacity(sampleCount)
         let spacing = sqrt(Float(reliable.count) / Float(max(sampleCount, 1)))
         for slot in 0..<sampleCount {
+            if slot.isMultiple(of: 1024) { try Task.checkCancellation() }
             // Sample across reliable pixels instead of spending the fixed quota on holes.
             let index = reliable[(slot * reliable.count + reliable.count / 2) / sampleCount]
             let x = index % width, y = index / width, z = depth[index]
-            let neighbors = [depth[y * width + x - 1], depth[y * width + x + 1],
-                             depth[(y - 1) * width + x], depth[(y + 1) * width + x]]
-            let tolerance = max(0.02, z * 0.055)
             let point = projection.worldPoint(x: x, y: y, z: z)
             if firstDepth?.contradicts(point, camera: a) == true ||
                 secondDepth?.contradicts(point, camera: b) == true { continue }
-            // Use longer, mutually consistent baselines where available so subpixel
-            // disparity noise does not dominate a one-pixel normal estimate.
-            var tx = projection.worldPoint(x: x + 1, y: y, z: neighbors[1])
-                - projection.worldPoint(x: x - 1, y: y, z: neighbors[0])
-            var ty = projection.worldPoint(x: x, y: y + 1, z: neighbors[3])
-                - projection.worldPoint(x: x, y: y - 1, z: neighbors[2])
-            if x >= 5, x < width - 5, y >= 5, y < height - 5 {
-                for offset in [-2, 0, 2] {
-                    let row = y + offset, col = x + offset
-                    let left = depth[row * width + x - 5], right = depth[row * width + x + 5]
-                    let top = depth[(y - 5) * width + col], bottom = depth[(y + 5) * width + col]
-                    if left > 0, right > 0, abs(left - z) <= tolerance, abs(right - z) <= tolerance {
-                        tx += projection.worldPoint(x: x + 5, y: row, z: right)
-                            - projection.worldPoint(x: x - 5, y: row, z: left)
-                    }
-                    if top > 0, bottom > 0, abs(top - z) <= tolerance, abs(bottom - z) <= tolerance {
-                        ty += projection.worldPoint(x: col, y: y + 5, z: bottom)
-                            - projection.worldPoint(x: col, y: y - 5, z: top)
-                    }
-                }
-            }
-            let cross = simd_cross(tx, ty)
-            let normalLength = simd_length(cross)
-            guard normalLength.isFinite, normalLength > 1e-8,
+            let normal = projection.normal(x: x, y: y, depth: depth, disparity: leftMatch)
+            guard simd_length_squared(normal).isFinite,
                   simd_reduce_max(abs(point)) <= 10_000 else { continue }
-            var normal = cross / normalLength
-            if simd_dot(normal, a.origin - point) < 0 { normal = -normal }
             let local = a.cameraPoint(point)
             guard local.z >= a.near else { continue }
             let uv = SIMD2(a.intrinsics[0] * local.x / local.z + a.intrinsics[2],

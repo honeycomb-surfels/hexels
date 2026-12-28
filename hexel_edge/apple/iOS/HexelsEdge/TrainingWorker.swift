@@ -438,7 +438,7 @@ actor TrainingWorker {
             region: ImageRegion(x: tile.x, y: tile.y, width: edge, height: edge))
     }
 
-    func trainBatch(steps: Int, nativeDetail: Bool = false, live: Bool = false) async throws -> Snapshot {
+    func trainBatch(steps: Int, nativeDetail: Bool = false, inspecting: Bool = false) async throws -> Snapshot {
         try Task.checkCancellation()
         guard let bundle, let trainer else { throw HexelsError.invalid("Import a scene first") }
         let refining = memoryFit && trainer.stepCount >= 2_000 && nativeRefinement != nil
@@ -451,6 +451,12 @@ actor TrainingWorker {
             throw TrainingPause(reason: reason)
         }
         let start = ProcessInfo.processInfo.systemUptime
+        let adaptive = settings.preset == .adaptive
+        let personal = memoryFit && adaptive && settings.memoryGoal != nil
+        let cacheBytes = personal && !nativeDetail
+            ? DevicePolicy.imageCacheBytes(workspaceMiB: capabilities?.maxWorkspaceMiB ?? 0,
+                                           availableBytes: before.availableMemoryBytes, inspecting: inspecting) : 0
+        if nativeDetail { stream?.discardPending() }
         let detailViews = nativeDetail ? selectedTraining.map { bundle.frames[$0] }.filter(Self.hasDetailSource) : []
         if nativeDetail && detailViews.isEmpty { throw HexelsError.invalid("No selected training views have high-resolution images") }
         var completed = 0
@@ -462,10 +468,8 @@ actor TrainingWorker {
                     nativeTileActive = false
                 } else {
                     guard let stream else { throw HexelsError.invalid("Training images are unavailable") }
-                    let adaptive = settings.preset == .adaptive
                     let step = trainer.stepCount
                     let schedule = settings.schedule(views: selectedTraining.count)
-                    let personal = memoryFit && adaptive && settings.memoryGoal != nil
                     let useDetail = personal && settings.usesSourceDetail(step: step, availableBytes: before.availableMemoryBytes)
                     // Preserve tile coverage at fair temperatures by lowering
                     // the cost of the alternating full view. Serious heat pauses.
@@ -485,7 +489,8 @@ actor TrainingWorker {
                         let prefetch = before.availableMemoryBytes >= ((interleave ? 384 : 192) << 20)
                         let cursor = interleave ? (slot?.fullStep ?? step) : step
                         let sample = try stream.sample(step: cursor,
-                            coarseSteps: schedule.coarse, prefetch: prefetch, detailLongEdge: limit, crop: tile, nextCrop: next)
+                            coarseSteps: schedule.coarse, prefetch: prefetch, detailLongEdge: limit, crop: tile, nextCrop: next,
+                            cacheBudgetBytes: cacheBytes)
                         try Task.checkCancellation()
                         var gain: Float = 1
                         if adaptive && step >= min(448, 2 * selectedTraining.count) {
@@ -533,7 +538,9 @@ actor TrainingWorker {
         accountTraining(seconds: ProcessInfo.processInfo.systemUptime - start, steps: completed)
         _ = await sampleTelemetry()
         try Task.checkCancellation()
-        return try await snapshot(at: previewIndex, reference: showingReference, refresh: !live && Date().timeIntervalSince(lastPreviewUpdate) >= 0.5)
+        let livePreview = memoryFit && selectedTraining.count >= 2
+        return try await snapshot(at: previewIndex, reference: showingReference,
+                                  refresh: !livePreview && Date().timeIntervalSince(lastPreviewUpdate) >= 0.5)
     }
 
     private static func hasDetailSource(_ frame: SceneFrame) -> Bool {

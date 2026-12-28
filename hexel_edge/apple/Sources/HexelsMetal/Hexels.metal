@@ -60,11 +60,8 @@ struct HexelSample {
 
 inline float stableSigmoid(float value) {
     // Avoid overflowing exp for the opacity/soft boundary extremes.
-    if (value >= 0.0f) {
-        return 1.0f / (1.0f + exp(-value));
-    }
-    float exponential = exp(value);
-    return exponential / (1.0f + exponential);
+    float exponential = exp(-abs(value));
+    return select(exponential, 1.0f, value >= 0.0f) / (1.0f + exponential);
 }
 
 inline float3 cameraRay(uint2 pixel, constant SceneUniforms &scene) {

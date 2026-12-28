@@ -49,8 +49,6 @@ enum PublishedV1Visibility {
         guard padded > 0 else { return nil }
         let radius = hexRadius * padded
         let edge = radius * 0.5
-        let vertices = [SIMD3(radius, 0, 1), SIMD3(edge, padded, 1), SIMD3(-edge, padded, 1),
-                        SIMD3(-radius, 0, 1), SIMD3(-edge, -padded, 1), SIMD3(edge, -padded, 1)]
         var lower = SIMD2<Float>(repeating: .infinity)
         var upper = SIMD2<Float>(repeating: -.infinity)
         func include(_ point: SIMD3<Float>, depth z: Float) {
@@ -58,9 +56,7 @@ enum PublishedV1Visibility {
             lower = simd_min(lower, xy)
             upper = simd_max(upper, xy)
         }
-        for index in vertices.indices {
-            let start = vertices[index]
-            let end = vertices[(index + 1) % vertices.count]
+        func clip(_ start: SIMD3<Float>, _ end: SIMD3<Float>) {
             let startZ = simd_dot(start, depth)
             let endZ = simd_dot(end, depth)
             if startZ >= camera.near { include(start, depth: startZ) }
@@ -69,6 +65,10 @@ enum PublishedV1Visibility {
                 include(start + t * (end - start), depth: camera.near)
             }
         }
+        let a = SIMD3(radius, 0, 1), b = SIMD3(edge, padded, 1), c = SIMD3(-edge, padded, 1)
+        let d = SIMD3(-radius, 0, 1), e = SIMD3(-edge, -padded, 1), f = SIMD3(edge, -padded, 1)
+        clip(a, b); clip(b, c); clip(c, d)
+        clip(d, e); clip(e, f); clip(f, a)
         let size = SIMD2(Float(camera.width), Float(camera.height))
         guard lower.x <= size.x, lower.y <= size.y, upper.x >= -1, upper.y >= -1 else { return nil }
         lower = simd_max(lower - 1, SIMD2(repeating: -tileSize))

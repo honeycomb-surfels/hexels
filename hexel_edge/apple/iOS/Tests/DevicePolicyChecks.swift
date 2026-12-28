@@ -78,6 +78,15 @@ struct DevicePolicyChecks {
 
     static func main() {
         checkNativeRefinement()
+        require(DevicePolicy.imageCacheBytes(workspaceMiB: 768, availableBytes: 1024 << 20, inspecting: true) == 0,
+                "Inspecting a scene should free the training cache for rendering")
+        require(DevicePolicy.imageCacheBytes(workspaceMiB: 768, availableBytes: 383 << 20, inspecting: false) == 0 &&
+                DevicePolicy.imageCacheBytes(workspaceMiB: 128, availableBytes: 2048 << 20, inspecting: false) == 0,
+                "Low headroom or a small workspace must disable image retention")
+        require(DevicePolicy.imageCacheBytes(workspaceMiB: 192, availableBytes: 512 << 20, inspecting: false) == 24 << 20 &&
+                DevicePolicy.imageCacheBytes(workspaceMiB: 512, availableBytes: 384 << 20, inspecting: false) == 32 << 20 &&
+                DevicePolicy.imageCacheBytes(workspaceMiB: 768, availableBytes: .max, inspecting: false) == 64 << 20,
+                "The image cache must respect both memory limits and the 64 MiB cap")
         let gib: UInt64 = 1_073_741_824
         let mib: UInt64 = 1_048_576
         let capable = DevicePolicy.capabilities(physicalBytes: 8*gib, availableBytes: 4*gib,

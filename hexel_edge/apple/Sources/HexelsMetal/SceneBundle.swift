@@ -223,14 +223,17 @@ public struct SceneBundle {
     }
 
     public func image(for frame: SceneFrame, maxDecodedBytes: Int = 64 * 1024 * 1024) throws -> [SIMD4<Float>] {
+        floatPixels(try imageRGBA(for: frame, maxDecodedBytes: maxDecodedBytes))
+    }
+
+    func imageRGBA(for frame: SceneFrame, maxDecodedBytes: Int = 64 * 1024 * 1024) throws -> [UInt8] {
         // Both the temporary RGBA8 decode and returned Float32 RGBA array are
         // live together. Admit before asking ImageIO to decompress the source.
         guard frame.width > 0, frame.height > 0, frame.width <= 8192, frame.height <= 8192,
               maxDecodedBytes > 0, frame.width * frame.height <= maxDecodedBytes / 20 else {
             throw HexelsError.resourceLimit("Decoded image exceeds its memory admission limit")
         }
-        let bytes = try decodeRGBA(frame: frame, width: frame.width, height: frame.height, thumbnail: false)
-        return floatPixels(bytes)
+        return try decodeRGBA(frame: frame, width: frame.width, height: frame.height, thumbnail: false)
     }
 
     /// Decode one high-resolution source in RGBA8 and keep float storage per crop.
@@ -246,13 +249,18 @@ public struct SceneBundle {
     /// ImageIO can subsample compressed inputs before conversion to Float32.
     public func previewImage(for frame: SceneFrame, width: Int, height: Int,
                              maxDecodedBytes: Int = 128 * 1024 * 1024) throws -> [SIMD4<Float>] {
+        floatPixels(try previewRGBA(for: frame, width: width, height: height, maxDecodedBytes: maxDecodedBytes))
+    }
+
+    func previewRGBA(for frame: SceneFrame, width: Int, height: Int,
+                     maxDecodedBytes: Int = 128 * 1024 * 1024) throws -> [UInt8] {
         try frame.camera.validate()
         guard width > 0, height > 0, width <= min(frame.width, 2048), height <= min(frame.height, 2048),
               maxDecodedBytes > width * height * 20,
               frame.width * frame.height <= (maxDecodedBytes - width * height * 20) / 8 else {
             throw HexelsError.resourceLimit("Calibrated preview exceeds the image decode budget")
         }
-        return floatPixels(try decodeRGBA(frame: frame, width: width, height: height, thumbnail: true))
+        return try decodeRGBA(frame: frame, width: width, height: height, thumbnail: true)
     }
 
     func decodeRGBA(frame: SceneFrame, width: Int, height: Int, thumbnail: Bool) throws -> [UInt8] {
@@ -289,7 +297,7 @@ public struct SceneBundle {
         return bytes
     }
 
-    private func floatPixels(_ bytes: [UInt8]) -> [SIMD4<Float>] {
+    func floatPixels(_ bytes: [UInt8]) -> [SIMD4<Float>] {
         return stride(from: 0, to: bytes.count, by: 4).map { i in
             let a = Float(bytes[i+3]) / 255
             return SIMD4(Float(bytes[i])/255 + (1-a)*background.x,

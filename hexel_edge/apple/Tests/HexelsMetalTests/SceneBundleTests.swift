@@ -360,7 +360,7 @@ final class SceneBundleTests {
     }
 
     func testLargeSceneStreamingAndViewer() throws {
-        let root = try writeBundle(at: temporaryDirectory()) { manifest in
+        let root = try writeBundle(at: temporaryDirectory(), grayCard: true) { manifest in
             let frame = (manifest["frames"] as! [[String: Any]])[0]
             manifest["frames"] = (0...512).map { i -> [String: Any] in
                 var copy = frame
@@ -378,7 +378,7 @@ final class SceneBundleTests {
         for step in 0..<512 {
             let sample = try stream.sample(step: step)
             try expectEqual(sample.frameIndex, step)
-            try expectEqual(sample.pixels.count, 4)
+            try expectEqual(sample.pixels.count, 16 * 16)
         }
         try expectEqual(try stream.sample(step: 1_059).frameIndex, 35)
         stream.discardPending()
@@ -406,6 +406,24 @@ final class SceneBundleTests {
         let ply = try String(contentsOf: patches, encoding: .utf8)
         try expect(ply.contains("element vertex 28679\n"))
         try expect(ply.hasSuffix("3 28672 28678 28673\n"))
+
+        let budget = 1536
+        let cached = try TrainingStream(bundle: bundle, order: [0, 1])
+        let first = try cached.sample(step: 0, cacheBudgetBytes: budget)
+        _ = try cached.sample(step: 1, prefetch: false, cacheBudgetBytes: budget)
+        let region = ImageRegion(x: 0, y: 0, width: 8, height: 8)
+        try expectThrows(try cached.sample(step: 2, crop: .init(frameIndex: 512, region: region), cacheBudgetBytes: budget))
+        _ = try stream.sample(step: 0, cacheBudgetBytes: budget)
+        stream.discardPending()
+        try FileManager.default.removeItem(at: root.appendingPathComponent(bundle.frames[0].image))
+        try expectThrows(try stream.sample(step: 0, cacheBudgetBytes: budget))
+        try expectThrows(try cached.sample(step: 3, prefetch: false, cacheBudgetBytes: budget))
+        try expectThrows(try cached.exposureSample(frameIndex: 0))
+        try expectThrows(try cached.sample(step: 2, crop: .init(frameIndex: 0, region: region), cacheBudgetBytes: budget))
+        let hit = try cached.sample(step: 2, prefetch: false, cacheBudgetBytes: budget)
+        try expectEqual(hit.pixels, first.pixels)
+        try expectThrows(try cached.sample(step: 2, cacheBudgetBytes: 1023))
+        try expectThrows(try cached.sample(step: 2, cacheBudgetBytes: budget))
     }
 
     func testUHDJPEGPreviewAndNativeCropPreserveCalibratedRows() throws {
@@ -428,19 +446,20 @@ final class SceneBundleTests {
         let bundle = try SceneBundle(url: root)
         let frame = bundle.frames[0]
         let stream = try TrainingStream(bundle: bundle, order: [0], longEdge: 640)
-        let coarse = try stream.sample(step: 0, coarseSteps: 1)
+        let budget = 4 << 20
+        let coarse = try stream.sample(step: 0, coarseSteps: 1, cacheBudgetBytes: budget)
         try expectEqual(coarse.camera.width, 320)
         try expectEqual(coarse.camera.intrinsics, [200, 200, 159.5, 89.5])
-        let fine = try stream.sample(step: 1, coarseSteps: 1)
+        let fine = try stream.sample(step: 1, coarseSteps: 1, cacheBudgetBytes: budget)
         try expectEqual(fine.camera.width, 640)
         try expectEqual(fine.pixels.count, 640 * 360)
         // A schedule change must invalidate the prefetched grid for the same frame.
-        let refined = try stream.sample(step: 2, detailLongEdge: 1280)
+        let refined = try stream.sample(step: 2, detailLongEdge: 1280, cacheBudgetBytes: budget)
         try expectEqual(refined.frameIndex, fine.frameIndex)
         try expectEqual(refined.camera.width, min(1280, width))
         try expectEqual(refined.camera.intrinsics, [800, 800, 639.5, 359.5])
         try expectEqual(refined.pixels.count, 1280 * 720)
-        let restored = try stream.sample(step: 3, prefetch: false)
+        let restored = try stream.sample(step: 3, prefetch: false, cacheBudgetBytes: budget)
         try expectEqual(restored.frameIndex, fine.frameIndex)
         try expectEqual(restored.camera.width, 640)
         try expectEqual(restored.camera.intrinsics, fine.camera.intrinsics)
@@ -449,6 +468,8 @@ final class SceneBundleTests {
         try expectThrows(try bundle.image(for: frame))
         try expectThrows(try bundle.detailImage(for: frame, maxDecodedBytes: 1))
         let preview = try bundle.previewImage(for: frame, width: 640, height: 360)
+        try expectEqual(restored.pixels, preview)
+        try expectEqual(try stream.sample(step: 4, prefetch: false, cacheBudgetBytes: budget).pixels, preview)
         try expectEqual(preview.count, 640 * 360)
         try expectGreaterThan(preview[320].x, 0.8)
         try expectLessThan(preview[preview.count - 320].x, 0.15)

@@ -1,4 +1,4 @@
-MIT License
+The MIT + Citation + Anti-Grifter License (MIT-CAG)
 
 Copyright (c) 2026 Prakhar Kaushik
 
@@ -6,11 +6,38 @@ Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
 to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+copies of the Software, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. THE COPYRIGHT NOTICE:
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+2. ACADEMIC CITATION:
+   If you use this Software, its underlying concepts, or derived artifacts in
+   any academic publication, technical report, benchmark, or presentation, you
+   must cite the primary work:
+   Prakhar Kaushik, Soumava Paul, and Alan Yuille, "Honeycomb-Surfels: Compact
+   Hexagonal Primitives for Efficient Scene Rendering and Reconstruction,"
+   arXiv:2610.37668, 2026 (https://arxiv.org/abs/2610.37668).
+
+3. COMMERCIAL PATRONAGE (DONATIONS):
+   If you are a for-profit entity, venture-backed wrapper, or commercial enterprise
+   extracting value from this Software, you are strongly obligated by basic human
+   decency (and good karma) to support the author's ongoing research—via the
+   sponsorship channels listed on the official repository or by contacting the
+   author directly—before deploying it into production.
+
+4. ETHICAL, ANTI-GRIFTER & ANTI-RACISM CLAUSE:
+   For genuine scientific inquiry, open knowledge, and engineering—never for
+   Racism, anti-Indian prejudice, or discrimination of any kind; those who perpetuate
+   Everyday bigotry in academia or industry, as endured by the author in grad school,
+   Earn zero moral or practical blessing to touch this Software.
+
+   Thought-leaders farming engagement and self-proclaimed safety-washing colluders
+   Inside closed "frontier labs" who hoard public research while preaching moat-
+   Building are kindly invited to pound sand, touch grass, and refrain from
+   Ever pretending they invented this—remembering always that
+   Truth, open inquiry, and human dignity remain non-negotiable.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

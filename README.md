@@ -298,4 +298,4 @@ The older staged training recipe in `scripts.run_reproduction` uses `configs/tra
 
 ## License
 
-Original Hexels code is [MIT licensed](LICENSE), copyright 2026 Prakhar Kaushik and Soumava Paul. [Hexel Edge](hexel_edge/) is separately [MIT licensed](hexel_edge/LICENSE), copyright 2026 Prakhar Kaushik. Third-party components retain their own licenses, including research/noncommercial restrictions where applicable; see [THIRD_PARTY.md](THIRD_PARTY.md). Datasets retain their original terms. Please cite the corresponding upstream work when using a baseline.
+Original Hexels code is [MIT licensed](LICENSE), copyright 2026 Prakhar Kaushik and Soumava Paul. [Hexel Edge](hexel_edge/) is [separately licensed](hexel_edge/LICENSE), copyright 2026 Prakhar Kaushik. Third-party components retain their own licenses, including research/noncommercial restrictions where applicable; see [THIRD_PARTY.md](THIRD_PARTY.md). Datasets retain their original terms. Please cite the corresponding upstream work when using a baseline.

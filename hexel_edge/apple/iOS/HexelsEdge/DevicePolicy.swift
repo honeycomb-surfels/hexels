@@ -202,6 +202,12 @@ enum DevicePolicy {
         return settings
     }
 
+    static func imageCacheBytes(workspaceMiB: Int, availableBytes: UInt64, inspecting: Bool) -> Int {
+        let availableMiB = Int(availableBytes >> 20)
+        guard !inspecting, workspaceMiB >= 192, availableMiB >= 384 else { return 0 }
+        return min(64, workspaceMiB / 8, (availableMiB - 256) / 4) << 20
+    }
+
     /// Even coverage of the original training trajectory; held-out indices never enter this list.
     static func selectTrainingIndices(_ training: [Int], limit: Int) -> [Int] {
         guard !training.isEmpty, limit > 0 else { return [] }

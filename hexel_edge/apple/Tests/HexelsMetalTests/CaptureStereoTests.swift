@@ -2,7 +2,8 @@ import Foundation
 import HexelsMetal
 import simd
 
-private func stereoFixture(origin: SIMD3<Float>, yaw: Float = 0, flat: Bool = false) throws -> CaptureView {
+private func stereoFixture(origin: SIMD3<Float>, yaw: Float = 0, flat: Bool = false,
+                           steppedPlane: SIMD3<Float>? = nil) throws -> CaptureView {
     let width = 192, height = 112
     let focal: Float = 144
     let principal = SIMD2<Float>(95.5, 55.5)
@@ -16,7 +17,9 @@ private func stereoFixture(origin: SIMD3<Float>, yaw: Float = 0, flat: Bool = fa
     for y in 0..<height {
         for x in 0..<width {
             let ray = rotation * SIMD3((Float(x) - principal.x) / focal, (Float(y) - principal.y) / focal, 1)
-            let point = origin + (2 - origin.z) / ray.z * ray
+            let n = steppedPlane ?? SIMD3(0, 0, 1)
+            let distance: Float = steppedPlane != nil && ray.y > 0 ? 1.55 : 2
+            let point = origin + (distance - simd_dot(n, origin)) / simd_dot(n, ray) * ray
             let fine = 24 * sin(23 * point.x + 17 * point.y)
             let coarse = 29 * cos(8 * point.x - 13 * point.y)
             let mixed = 42 * sin(31 * point.y - 19 * point.x) * cos(13 * point.x + 27 * point.y)
@@ -55,6 +58,19 @@ func testStereoRecoversTexturedPlane() throws {
     var seeds = try CaptureSeedAccumulator(voxelSize: 0.05, maxCells: 1_000)
     try seeds.add(result.samples)
     try expectEqual(try seeds.parameters().count, seeds.cellCount * 20)
+
+    let plane = SIMD3<Float>(0.55, -0.28, 1)
+    let left = try stereoFixture(origin: .zero, steppedPlane: plane)
+    let right = try stereoFixture(origin: SIMD3(0.24, 0, 0), steppedPlane: plane)
+    let angled = try CaptureStereo.measure(first: left, second: right, maxSamples: 2_000, options: options)
+    let expected = -simd_normalize(plane)
+    let edge = angled.samples.filter { abs($0.position.y) < 6 * $0.position.z / 144 }
+    for group in [angled.samples, edge] {
+        try expectGreaterThan(group.count, 60)
+        let agreement = group.map { simd_dot($0.normal, expected) }.sorted()
+        try expectGreaterThan(agreement[group.count / 2], 0.96)
+        try expect(group.allSatisfy { abs(simd_length($0.normal) - 1) < 1e-5 })
+    }
 }
 
 func testStereoRejectsAmbiguousAndBudgetInvalidInputs() throws {

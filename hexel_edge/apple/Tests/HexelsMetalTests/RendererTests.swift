@@ -446,6 +446,20 @@ final class RendererTests {
         try expectEqual(trainer.parameters[22], 3, accuracy: 0.05)
         try expectEqual(Array(trainer.parameters[29...31]), [1, 0, 0])
         for i in 0..<20 { try expectEqual(trainer.parameters[i], baseline.parameters[i], accuracy: 1e-6) }
+        var angled = ReferenceCamera()
+        let angle = 0.24
+        angled.fx = 22
+        angled.fy = 22
+        angled.right = SIMD3(cos(angle), 0, -sin(angle))
+        angled.forward = SIMD3(sin(angle), 0, cos(angle))
+        let oblique = try camera(angled).resized(width: view.width, height: view.height)
+        let tilted = try MetalHexelTrainer.loadCheckpoint(from: checkpoint)
+        try tilted.step(camera: oblique, target: target, background: background, densify: true)
+        try expectEqual(tilted.lastDensifiedCount, 1)
+        let row = tilted.parameters
+        try expectEqual(row[22], 3, accuracy: 0.02)
+        try expectEqual(row[26], 0, accuracy: 0.01)
+        try expectEqual(row[27], 0, accuracy: 0.01)
         let originalLoss = try baseline.lossAndGradients(camera: view, target: target, background: background).loss
         let updatedLoss = try trainer.lossAndGradients(camera: view, target: target, background: background).loss
         try expectLessThan(updatedLoss, originalLoss)

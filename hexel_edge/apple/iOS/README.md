@@ -29,8 +29,10 @@ the app estimates depth from pairs of photos.
 In **Memories**, choose **Capture** for a guided scan or **Import** for
 8–256 photos or a video up to five minutes long. Move sideways between
 shots so nearby objects shift against the background. Keep the subject
-still and avoid changes in zoom. If alignment fails, try a shorter
-sequence with more overlap and fewer blurred frames.
+still and avoid changing the zoom. If Capture asks you to slow down,
+pause briefly and let it retry the shot. In dim light, add light or move
+more slowly. If alignment fails, try a shorter sequence with more overlap
+and fewer blurred frames.
 
 Keep the app in the foreground. Use **Pause and save** to stop and
 **Resume building** to continue. Training also pauses when the device

@@ -31,6 +31,8 @@ public final class TrainingStream {
     private let longEdge: Int
     private let queue = DispatchQueue(label: "io.hexels.training-images", qos: .userInitiated)
     private var pending: (target: Target, result: Result<Sample, Error>)?
+    private var cached: [Int: (edge: Int, rgba: [UInt8])] = [:]
+    private var cachedBytes = 0
 
     public init(bundle: SceneBundle, order: [Int], longEdge: Int = 8192) throws {
         guard !order.isEmpty, (1...8192).contains(longEdge),
@@ -46,7 +48,8 @@ public final class TrainingStream {
     /// The step indexes the full-frame sequence. Interleaved crops can use
     /// the same cursor as the previous frame and prefetch the next one.
     public func sample(step: Int, coarseSteps: Int = 0, prefetch: Bool = true,
-                       detailLongEdge: Int? = nil, crop: Crop? = nil, nextCrop: Crop? = nil) throws -> Sample {
+                       detailLongEdge: Int? = nil, crop: Crop? = nil, nextCrop: Crop? = nil,
+                       cacheBudgetBytes: Int = 0) throws -> Sample {
         let limit = detailLongEdge ?? longEdge
         guard (longEdge...8192).contains(limit) else { throw HexelsError.invalid("Invalid detail image size") }
         guard step >= 0, step < Int.max, coarseSteps >= 0 else { throw HexelsError.invalid("Invalid training step") }
@@ -62,7 +65,9 @@ public final class TrainingStream {
             return Target(index: index, edge: effectiveEdge(index: index, coarse: cursor < coarseSteps, limit: limit), region: nil)
         }
         let request = try target(step, crop)
+        let budget = max(0, cacheBudgetBytes)
         let current: Sample = try queue.sync {
+            if cachedBytes > budget { clearCache() }
             if let pending, pending.target == request {
                 self.pending = nil
                 return try pending.result.get()
@@ -70,7 +75,7 @@ public final class TrainingStream {
             // If a memory or thermal limit changed, free the previous
             // prefetch before starting a replacement decode.
             pending = nil
-            return try decode(request)
+            return try decode(request, budget: budget)
         }
         if prefetch {
             let next = try target(step + 1, nextCrop)
@@ -78,7 +83,7 @@ public final class TrainingStream {
                 queue.sync { pending = (next, .success(current)) }
             } else {
                 queue.async { [self] in
-                    pending = (next, Result { try decode(next) })
+                    pending = (next, Result { try decode(next, budget: budget) })
                 }
             }
         }
@@ -86,7 +91,15 @@ public final class TrainingStream {
     }
 
     public func discardPending() {
-        queue.sync { pending = nil }
+        queue.sync {
+            pending = nil
+            clearCache()
+        }
+    }
+
+    private func clearCache() {
+        cached.removeAll()
+        cachedBytes = 0
     }
 
     /// A crop must never set the exposure for its entire source photograph.
@@ -102,7 +115,7 @@ public final class TrainingStream {
         return coarse ? min(edge, max(128, edge / 2)) : edge
     }
 
-    private func decode(_ target: Target) throws -> Sample {
+    private func decode(_ target: Target, budget: Int = 0) throws -> Sample {
         try autoreleasepool {
             let index = target.index, edge = target.edge
             let frame = bundle.frames[index]
@@ -113,15 +126,30 @@ public final class TrainingStream {
                 return Sample(camera: camera, pixels: pixels, frameIndex: index)
             }
             let sourceEdge = max(frame.width, frame.height)
+            let camera: HexelCamera
             if sourceEdge == edge {
-                return Sample(camera: frame.camera, pixels: try bundle.image(for: frame), frameIndex: index)
+                camera = frame.camera
+            } else {
+                let scale = Double(edge) / Double(sourceEdge)
+                let width = max(1, Int((Double(frame.width) * scale).rounded()))
+                let height = max(1, Int((Double(frame.height) * scale).rounded()))
+                camera = try frame.camera.resized(width: width, height: height)
             }
-            let scale = Double(edge) / Double(sourceEdge)
-            let width = max(1, Int((Double(frame.width) * scale).rounded()))
-            let height = max(1, Int((Double(frame.height) * scale).rounded()))
-            let camera = try frame.camera.resized(width: width, height: height)
-            let pixels = try bundle.previewImage(for: frame, width: width, height: height)
-            return Sample(camera: camera, pixels: pixels, frameIndex: index)
+            let rgba: [UInt8]
+            if budget > 0, let hit = cached[index], hit.edge == edge {
+                rgba = hit.rgba
+            } else {
+                if budget > 0, let previous = cached.removeValue(forKey: index) {
+                    cachedBytes -= previous.rgba.capacity
+                }
+                rgba = try sourceEdge == edge ? bundle.imageRGBA(for: frame)
+                    : bundle.previewRGBA(for: frame, width: camera.width, height: camera.height)
+                if rgba.capacity <= budget - cachedBytes {
+                    cached[index] = (edge, rgba)
+                    cachedBytes += rgba.capacity
+                }
+            }
+            return Sample(camera: camera, pixels: bundle.floatPixels(rgba), frameIndex: index)
         }
     }
 }

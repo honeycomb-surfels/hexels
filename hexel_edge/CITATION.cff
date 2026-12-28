@@ -6,6 +6,6 @@ authors:
   - family-names: Kaushik
     given-names: Prakhar
 version: 0.1.0
-license: MIT
+license-url: "https://github.com/honeycomb-surfels/hexels/blob/main/hexel_edge/LICENSE"
 repository-code: "https://github.com/honeycomb-surfels/hexels"
 url: "https://github.com/honeycomb-surfels/hexels/tree/main/hexel_edge"

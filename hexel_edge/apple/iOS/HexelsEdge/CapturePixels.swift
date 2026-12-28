@@ -60,6 +60,33 @@ enum CapturePixels {
         case detail = "Hold still for a moment. Include a textured surface."
     }
 
+    static func likelyMotionBlur(previous: simd_float4x4, current: simd_float4x4,
+                                 interval: TimeInterval, exposure: TimeInterval,
+                                 intrinsics k: SIMD4<Float>, size: SIMD2<Int>, longEdge: Int,
+                                 points: [SIMD3<Float>]) -> Bool {
+        guard (1.0 / 240...0.1).contains(interval), exposure > 0, exposure <= 0.1,
+              min(size.x, size.y, longEdge) > 0, k.x > 0, k.y > 0, points.count >= 8 else { return false }
+        let before = previous.inverse, now = current.inverse
+        let focal = SIMD2(k.x, k.y), center = SIMD2(k.z, k.w)
+        func project(_ p: SIMD4<Float>) -> SIMD2<Float>? {
+            guard p.z >= 0.2 else { return nil }
+            let pixel = focal * SIMD2(p.x, p.y) / p.z + center
+            guard pixel.x >= 0, pixel.x < Float(size.x), pixel.y >= 0, pixel.y < Float(size.y) else { return nil }
+            return pixel
+        }
+        let edge = max(size.x, size.y)
+        let scale = Float(min(1, exposure / interval)) * Float(min(edge, longEdge, 1280)) / Float(edge)
+        var visible = 0, blurred = 0
+        let count = min(64, points.count)
+        for index in 0..<count {
+            let point = SIMD4(points[index * points.count / count], 1)
+            guard let a = project(before * point), let b = project(now * point) else { continue }
+            visible += 1
+            if simd_distance(a, b) * scale > 3 { blurred += 1 }
+        }
+        return visible >= 8 && blurred * 2 > visible
+    }
+
     /// Cheap preflight on the luma plane. A gradual luminance ramp has little
     /// local contrast relative to a wider neighborhood, even in a bright image.
     /// Only reject frames with almost no sharp edges. Never retain a fingerprint.

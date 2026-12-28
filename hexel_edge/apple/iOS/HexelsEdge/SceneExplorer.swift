@@ -82,6 +82,7 @@ struct SceneExplorer: View {
         .tint(.white)
         .task {
             do {
+                if model.isTraining { await model.worker.releaseImages() }
                 pin = await model.worker.pinnedView()
                 let start = try await model.worker.openingView()
                 try Task.checkCancellation()
