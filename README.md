@@ -2,14 +2,16 @@
 
 <p align="center"><strong>Compact Hexagonal Primitives for Efficient Scene Rendering and Reconstruction</strong></p>
 
+<p align="center"><strong>ICLR 2027</strong></p>
+
 <p align="center"><a href="https://toshi2k2.github.io/">Prakhar Kaushik*</a> · <a href="https://mvp18.github.io/">Soumava Paul*</a> · <a href="https://www.cs.jhu.edu/~ayuille1/">Alan Yuille</a><br><sub>CCVL, Johns Hopkins University · * Equal contribution</sub></p>
 
 <p align="center"><a href="https://honeycomb-surfels.github.io/">Project</a> · <a href="https://honeycomb-surfels.github.io/h1.pdf">Paper</a> · <a href="https://arxiv.org/abs/2610.37668">arXiv</a> · <a href="https://huggingface.co/jhu-ccvl/Hexels">Pretrained models</a></p>
 
 <table>
   <tr>
-    <td width="220" align="center"><a href="hexel_edge/"><img src="hexel_edge/assets/logo-wordmark.svg" width="200" alt="Hexel Edge"></a></td>
-    <td><strong>Open-source, on-device 3D.</strong><br>Capture, train, render and export Hexels locally.</td>
+    <td width="36%" align="center"><a href="hexel_edge/"><img src="hexel_edge/assets/logo-wordmark.svg" width="200" alt="Hexel Edge"></a></td>
+    <td><strong>3D on iPhone and iPad</strong><br><a href="hexel_edge/README.md#truck-on-ipad">See Truck, trained on an iPad from 219 photos</a></td>
   </tr>
 </table>
 
@@ -23,7 +25,7 @@
 
 ## Setup
 
-The Python trainer, image decoding and CUDA rendering use an NVIDIA GPU. Exported 3D scenes can be viewed in a WebGL2 browser. The [Hexel Edge Apple app](hexel_edge/) provides guided capture, local Hexels training, novel-view rendering, separate surface exports and device quality controls. It is an independent experimental project; see its measured platform limits and build instructions.
+The Python trainer, image decoding and CUDA rendering use an NVIDIA GPU. Exported 3D scenes can be viewed in a WebGL2 browser. For on-device training, see the [Hexel Edge build guide for iPhone and iPad](hexel_edge/apple/iOS/README.md#build).
 
 <details>
 <summary><strong>Requirements</strong></summary>
