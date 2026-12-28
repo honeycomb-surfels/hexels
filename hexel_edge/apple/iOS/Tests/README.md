@@ -1,12 +1,10 @@
-# Native capture checks
+# Native tests
 
-`CapturePipelineChecks.swift` executes the app's actual pixel decoder and private
-bundle publisher using synthetic CoreVideo buffers and the shared engine. It
-uses no ARKit stubs, camera inputs, private reports or networking.
+Run from the `hexel_edge/` directory on a Mac with Xcode. The archive tests require Metal.
 
-With Xcode 27.1 / Swift 6.4 on Mac, run from the `hexel_edge` directory:
+## Capture
 
-```bash
+```sh
 swift build -c release --package-path apple \
   --scratch-path /tmp/hexel-edge-checks --product hexels-tests
 CAPTURE_MAC_SDK=$(xcrun --sdk macosx --show-sdk-path)
@@ -22,31 +20,38 @@ xcrun swiftc -O -swift-version 6 -sdk "$CAPTURE_MAC_SDK" \
 /tmp/hexel-edge-capture-checks
 ```
 
-Xcode's SwiftPM engine emits the combined `.o` and module under `release/`.
-Older build layouts may instead use per-file objects and `Modules/`. Real
-CoreVideo/IOSurface allocation needs normal local process access, which a tool
-sandbox may deny. These fixtures require no GPU.
+## Device settings
 
-The checks cover raw asymmetric rows/padding, half-pixel resizing, 601/709 matrix
-and full/video range conversion, 709 transfer to sRGB, chroma siting, rejected P3/2020
-metadata, depth/confidence layout, PNG round-trip, training/validation selection,
-depth and sparse seed initialization, atomic publication, world-space OBJ and
-cancellation cleanup. Synthetic files are deleted after the run.
-
-The camera requests SDR. Supported inputs are 8-bit NV12, 601/709 YCbCr matrices,
-709/sRGB primaries, and sRGB/709 transfer. Missing attachments use the camera's 601,
-sRGB and centered-chroma defaults. Center/Left/Top/TopLeft registration is handled;
-unsupported gamut, HDR, matrix or chroma metadata is rejected.
-
-Pure policy checks, also from `hexel_edge`:
-
-```bash
+```sh
 xcrun swiftc -module-cache-path /tmp/hexel-edge-module-cache \
   apple/iOS/HexelsEdge/DevicePolicy.swift \
   apple/iOS/Tests/DevicePolicyChecks.swift -o /tmp/hexel-edge-policy-checks
 /tmp/hexel-edge-policy-checks
 ```
 
-These numerical fixtures do not establish physical permission, AR tracking,
-depth alignment, scene coverage or reconstruction quality. Test those separately
-on each target device.
+## Library, video, and backups
+
+```sh
+xcrun swiftc -O -swift-version 6 -sdk "$CAPTURE_MAC_SDK" \
+  -module-cache-path /tmp/hexel-edge-module-cache \
+  apple/iOS/HexelsEdge/MemoryLibrary.swift apple/iOS/Tests/MemoryLibraryChecks.swift \
+  -o /tmp/hexel-library-checks
+/tmp/hexel-library-checks
+
+xcrun swiftc -O -swift-version 6 -sdk "$CAPTURE_MAC_SDK" \
+  -module-cache-path /tmp/hexel-edge-module-cache \
+  -I /tmp/hexel-edge-checks/release \
+  apple/iOS/HexelsEdge/MemoryMovie.swift apple/iOS/HexelsEdge/ClipSampler.swift \
+  apple/iOS/Tests/MovieChecks.swift /tmp/hexel-edge-checks/release/HexelsMetal.o \
+  -o /tmp/hexel-movie-checks
+/tmp/hexel-movie-checks
+
+xcrun swiftc -O -swift-version 6 -sdk "$CAPTURE_MAC_SDK" \
+  -module-cache-path /tmp/hexel-edge-module-cache \
+  -I /tmp/hexel-edge-checks/release \
+  apple/iOS/HexelsEdge/DevicePolicy.swift apple/iOS/HexelsEdge/MemoryLibrary.swift \
+  apple/iOS/HexelsEdge/MemoryArchive.swift apple/iOS/Tests/MemoryArchiveChecks.swift \
+  /tmp/hexel-edge-checks/release/HexelsMetal.o \
+  -o /tmp/hexel-edge-checks/release/archive-checks
+/tmp/hexel-edge-checks/release/archive-checks
+```

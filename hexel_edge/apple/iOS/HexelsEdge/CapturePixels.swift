@@ -1,17 +1,108 @@
-import CoreGraphics
 import CoreVideo
 import Foundation
 import HexelsMetal
 import ImageIO
-import UniformTypeIdentifiers
+import simd
 
-/// Raw sensor rows stay top-to-bottom. No display orientation or mirroring is applied.
+/// Quarter turns from ARKit's landscape-right sensor to the chosen framing.
+/// Transform pixel centers, calibration and camera axes together. World points
+/// and axial depth values are unchanged by a roll about the optical axis.
+enum CaptureRotation: Int, Sendable, CaseIterable {
+    case native, clockwise, halfTurn, counterclockwise
+
+    func size(_ width: Int, _ height: Int) -> SIMD2<Int> {
+        rawValue.isMultiple(of: 2) ? SIMD2(width, height) : SIMD2(height, width)
+    }
+
+    func index(_ x: Int, _ y: Int, _ width: Int, _ height: Int) -> Int {
+        switch self {
+        case .native: y * width + x
+        case .clockwise: x * height + height - 1 - y
+        case .halfTurn: (height - 1 - y) * width + width - 1 - x
+        case .counterclockwise: (width - 1 - x) * height + y
+        }
+    }
+
+    func intrinsics(_ k: SIMD4<Float>, width: Int, height: Int) -> SIMD4<Float> {
+        let flippedX = Float(width - 1) - k.z, flippedY = Float(height - 1) - k.w
+        switch self {
+        case .native: return k
+        case .clockwise: return SIMD4(k.y, k.x, flippedY, k.z)
+        case .halfTurn: return SIMD4(k.x, k.y, flippedX, flippedY)
+        case .counterclockwise: return SIMD4(k.y, k.x, k.w, flippedX)
+        }
+    }
+
+    func cameraToWorld(_ cv: simd_float4x4) -> simd_float4x4 {
+        let (right, down, forward, origin) = cv.columns
+        switch self {
+        case .native: return cv
+        case .clockwise: return simd_float4x4(columns: (-down, right, forward, origin))
+        case .halfTurn: return simd_float4x4(columns: (-right, -down, forward, origin))
+        case .counterclockwise: return simd_float4x4(columns: (down, -right, forward, origin))
+        }
+    }
+}
+
 enum CapturePixels {
-    static func color(_ buffer: CVPixelBuffer, longEdge: Int) throws -> CaptureColorImage {
+    // Decode the 709 transfer once. A 16-bit index keeps quantization below
+    // one output code without two power functions per channel per pixel.
+    private static let rec709ToSRGB: [UInt8] = (0...65_535).map { index in
+        let encoded = Float(index) / 65_535
+        let linear = encoded < 0.081 ? encoded / 4.5 : pow((encoded + 0.099) / 1.099, 1 / 0.45)
+        let value = linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1 / 2.4) - 0.055
+        return UInt8((min(1, max(0, value)) * 255).rounded())
+    }
+
+    enum Issue: String {
+        case dark = "Add light or turn toward a brighter surface."
+        case bright = "Move out of the glare. Keep bright lights out of frame."
+        case detail = "Hold still for a moment. Include a textured surface."
+    }
+
+    /// Cheap preflight on the luma plane. A gradual luminance ramp has little
+    /// local contrast relative to a wider neighborhood, even in a bright image.
+    /// Only reject frames with almost no sharp edges. Never retain a fingerprint.
+    static func issue(_ buffer: CVPixelBuffer) -> Issue? {
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        let videoRange = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        guard videoRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+              CVPixelBufferGetPlaneCount(buffer) == 2, min(width, height) >= 32,
+              max(width, height) <= 4096, CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let row = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        guard row >= width, let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0) else { return nil }
+        let y = base.assumingMemoryBound(to: UInt8.self)
+        let radius = max(1, max(width, height) / 1600)
+        let margin = 3 * radius
+        func edge(_ i: Int, _ offset: Int) -> Bool {
+            let narrow = abs(Int(y[i + offset]) - Int(y[i - offset]))
+            let wide = abs(Int(y[i + 3 * offset]) - Int(y[i - 3 * offset]))
+            return narrow >= 14 && 5 * narrow >= 3 * wide
+        }
+        var samples = 0, dark = 0, bright = 0, edges = 0
+        let dx = max(1, width / 96), dy = max(1, height / 64)
+        for v in stride(from: margin, to: height - margin, by: dy) {
+            let start = margin + (v / dy) % dx
+            for u in stride(from: start, to: width - margin, by: dx) {
+                let i = v * row + u
+                samples += 1
+                if y[i] < (videoRange ? 32 : 18) { dark += 1 }
+                if y[i] > (videoRange ? 225 : 244) { bright += 1 }
+                if edge(i, radius) || edge(i, radius * row) { edges += 1 }
+            }
+        }
+        if dark * 10 > 9 * samples { return .dark }
+        if bright * 10 > 9 * samples { return .bright }
+        return edges * 500 < samples ? .detail : nil
+    }
+
+    static func color(_ buffer: CVPixelBuffer, longEdge: Int, rotation: CaptureRotation = .native) throws -> CaptureColorImage {
         let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
         guard width > 0, height > 0, width <= 4096, height <= 4096 else { throw HexelsError.resourceLimit("Camera image exceeds capture bounds") }
         let size = DevicePolicy.resizedDimensions(width: width, height: height, longEdge: longEdge)
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { throw HexelsError.invalid("Camera image is unavailable") }
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         let format = CVPixelBufferGetPixelFormatType(buffer)
         let full = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
@@ -46,7 +137,7 @@ enum CapturePixels {
         } else if attachment == nil || attachment == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String) {
             coefficients = SIMD4(1.402, -0.344136, -0.714136, 1.772)
         } else { throw HexelsError.invalid("Unsupported camera YCbCr color matrix") }
-        let rec709Transfer = transfer == (kCVImageBufferTransferFunction_ITU_R_709_2 as String)
+        let conversion = transfer == (kCVImageBufferTransferFunction_ITU_R_709_2 as String) ? rec709ToSRGB : nil
         func sample(_ bytes: UnsafePointer<UInt8>, _ stride: Int, _ w: Int, _ h: Int, _ x: Float, _ y: Float, _ channels: Int, _ channel: Int) -> Float {
             let left = Int(floor(x)), top = Int(floor(y))
             let x0 = max(0,min(w-1,left)), x1 = max(0,min(w-1,left+1))
@@ -66,50 +157,74 @@ enum CapturePixels {
             let cr = (sample(uvBytes,uvStride,uvWidth,uvHeight,ux,uy,2,1)-128)/(full ? 255 : 224)
             let value = (luma-(full ? 0 : 16))/(full ? 255 : 219)
             let rgb = SIMD3(value+coefficients.x*cr, value+coefficients.y*cb+coefficients.z*cr, value+coefficients.w*cb)
-            let offset = (y*size.width+x)*4
+            let offset = rotation.index(x, y, size.width, size.height) * 4
             for channel in 0..<3 {
-                var encoded = min(1,max(0,rgb[channel]))
-                if rec709Transfer {
-                    let linear = encoded < 0.081 ? encoded/4.5 : pow((encoded+0.099)/1.099,1/0.45)
-                    encoded = linear <= 0.0031308 ? 12.92*linear : 1.055*pow(linear,1/2.4)-0.055
+                let encoded = min(1, max(0, rgb[channel]))
+                if let conversion {
+                    rgba[offset + channel] = conversion[Int((encoded * 65_535).rounded())]
+                } else {
+                    rgba[offset + channel] = UInt8((encoded * 255).rounded())
                 }
-                rgba[offset+channel] = UInt8((min(1,max(0,encoded))*255).rounded())
             }
         } }
-        return try CaptureColorImage(width: size.width, height: size.height, rgba: rgba)
+        let output = rotation.size(size.width, size.height)
+        return try CaptureColorImage(width: output.x, height: output.y, rgba: rgba)
     }
 
-    static func depth(_ buffer: CVPixelBuffer, confidence: CVPixelBuffer?) throws -> CaptureDepthMap {
+    static func depth(_ buffer: CVPixelBuffer, confidence: CVPixelBuffer?, rotation: CaptureRotation = .native) throws -> CaptureDepthMap {
         let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
         guard width > 0, height > 0, width <= 1024, height <= 1024,
               CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_DepthFloat32 else { throw HexelsError.invalid("Unsupported scene-depth layout") }
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { throw HexelsError.invalid("Camera depth is unavailable") }
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer), CVPixelBufferGetBytesPerRow(buffer) >= width * 4 else { throw HexelsError.invalid("Invalid depth stride") }
         var meters = [Float](repeating: 0, count: width*height)
+        let depthRow = CVPixelBufferGetBytesPerRow(buffer)
         for y in 0..<height { for x in 0..<width {
-            meters[y*width+x] = base.loadUnaligned(fromByteOffset: y*CVPixelBufferGetBytesPerRow(buffer)+x*4, as: Float.self)
+            meters[rotation.index(x, y, width, height)] = base.loadUnaligned(fromByteOffset: y * depthRow + x * 4, as: Float.self)
         } }
         var values: [UInt8]?
         if let confidence {
             guard CVPixelBufferGetWidth(confidence) == width, CVPixelBufferGetHeight(confidence) == height,
                   CVPixelBufferGetPixelFormatType(confidence) == kCVPixelFormatType_OneComponent8 else { throw HexelsError.invalid("Depth confidence shape differs") }
-            CVPixelBufferLockBaseAddress(confidence, .readOnly)
+            guard CVPixelBufferLockBaseAddress(confidence, .readOnly) == kCVReturnSuccess else { throw HexelsError.invalid("Depth confidence is unavailable") }
             defer { CVPixelBufferUnlockBaseAddress(confidence, .readOnly) }
             guard let data = CVPixelBufferGetBaseAddress(confidence), CVPixelBufferGetBytesPerRow(confidence) >= width else { throw HexelsError.invalid("Invalid confidence stride") }
-            values = (0..<width*height).map { data.load(fromByteOffset: ($0/width)*CVPixelBufferGetBytesPerRow(confidence)+$0%width, as: UInt8.self) }
+            let row = CVPixelBufferGetBytesPerRow(confidence)
+            var codes = [UInt8](repeating: 0, count: width * height)
+            for y in 0..<height { for x in 0..<width {
+                codes[rotation.index(x, y, width, height)] = data.load(fromByteOffset: y * row + x, as: UInt8.self)
+            } }
+            values = codes
         }
-        return try CaptureDepthMap(width: width, height: height, meters: meters, confidence: values)
+        let output = rotation.size(width, height)
+        return try CaptureDepthMap(width: output.x, height: output.y, meters: meters, confidence: values)
     }
 
-    static func writePNG(_ image: CaptureColorImage, to url: URL) throws {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let provider = CGDataProvider(data: Data(image.rgba) as CFData),
-              let cgImage = CGImage(width: image.width, height: image.height, bitsPerComponent: 8, bitsPerPixel: 32,
-                bytesPerRow: image.width*4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
-                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
-              let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { throw HexelsError.invalid("Cannot encode captured image") }
-        CGImageDestinationAddImage(destination,cgImage,[kCGImagePropertyOrientation:1] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw HexelsError.invalid("Captured image could not be saved") }
+    /// Decode one already-oriented sRGB training image. ImageIO can subsample
+    /// the JPEG before allocating a full-resolution RGB buffer.
+    static func stereoView(at url: URL, camera: HexelCamera) throws -> HexelsMetal.CaptureView {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: false,
+            kCGImageSourceThumbnailMaxPixelSize: min(512, max(camera.width, camera.height))
+        ]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            throw HexelsError.invalid("Could not read the saved camera image.")
+        }
+        let w = image.width, h = image.height
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        try rgba.withUnsafeMutableBytes { pixels in
+            let format = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            guard let context = CGContext(data: pixels.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                          bytesPerRow: w * 4, space: space, bitmapInfo: format) else {
+                throw HexelsError.resourceLimit("Not enough memory to prepare a depth pair.")
+            }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        return try HexelsMetal.CaptureView(camera: camera.resized(width: w, height: h),
+                                          color: CaptureColorImage(width: w, height: h, rgba: rgba))
     }
 }

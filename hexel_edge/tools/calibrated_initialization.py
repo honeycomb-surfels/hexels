@@ -17,13 +17,18 @@ LOGGER = logging.getLogger(__name__)
 
 
 def calibrated_parameters(frames: list[Frame], images: list[np.ndarray],
-                          alphas: list[np.ndarray], limit: int) -> np.ndarray:
+                          alphas: list[np.ndarray], limit: int, *,
+                          max_position: float = 1.1, voxel_size: float = .003,
+                          min_scale: float = .001, max_scale: float = .06) -> np.ndarray:
     """Triangulate bounded, three-or-more-view geometrically checked tracks."""
     import cv2
     from scipy.spatial import cKDTree
 
     if not 3 <= len(frames) <= 64 or len(images) != len(frames) or len(alphas) != len(frames):
         raise ValueError("Calibrated initialization needs 3..64 matching training views")
+    if (not np.isfinite([max_position, voxel_size, min_scale, max_scale]).all()
+            or min(max_position, voxel_size, min_scale) <= 0 or max_scale < min_scale):
+        raise ValueError("Calibrated seed bounds and scales must be finite and positive")
     cv2.setNumThreads(2)
     cv2.setRNGSeed(0)
     feature_budget = min(12000, max(5000, max(image.shape[0]*image.shape[1] for image in images)//64))
@@ -92,7 +97,7 @@ def calibrated_parameters(frames: list[Frame], images: list[np.ndarray],
         if abs(homogeneous[3]) < 1e-10:
             continue
         point = homogeneous[:3] / homogeneous[3]
-        if not np.isfinite(point).all() or np.any(abs(point) > 1.1):
+        if not np.isfinite(point).all() or np.any(abs(point) > max_position):
             continue
         errors, rays = [], []
         for view, xy in track:
@@ -109,12 +114,12 @@ def calibrated_parameters(frames: list[Frame], images: list[np.ndarray],
     if len(positions) < 32:
         raise ValueError("Too few three-view calibrated tracks survived geometric checks")
     points = np.asarray(positions)
-    _, unique = np.unique(np.rint(points / .003).astype(int), axis=0, return_index=True)
+    _, unique = np.unique(np.rint(points / voxel_size).astype(int), axis=0, return_index=True)
     unique = unique[np.linspace(0, len(unique)-1, min(limit, len(unique))).round().astype(int)]
     points, rgb = points[unique], np.asarray(colors)[unique]
     normals, _ = point_geometry(points, centers)
     nearest = cKDTree(points).query(points, k=min(9, len(points)), workers=1)[0]
-    scales = (nearest[:, -1] * .65).clip(.001, .06)
+    scales = (nearest[:, -1] * .65).clip(min_scale, max_scale)
     parameters = pack_parameters(points, normals, scales, rgb)
     parameters[:, 18] = 0
     parameters[:, 19] = np.log(15)

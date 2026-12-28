@@ -1,83 +1,70 @@
-# Hexel Edge for iPad and iPhone
-
-An experimental SwiftUI app for guided local scene capture and Hexels training.
-One ARSession supplies synchronized RGB, intrinsics, tracked poses and optional
-scene depth. Confident training-frame depth initializes bounded geometry; the
-fallback uses sparse tracked features with camera-facing normal priors. Images
-retain native sensor orientation and matching calibration. Capture does not
-recover poses retroactively from arbitrary existing photos or video.
+# Hexel Edge for iPhone and iPad
 
 ## Build
 
-1. Use an Apple-silicon Mac with full Xcode and its iOS SDK selected.
-2. Open `HexelsEdge.xcodeproj` and select the `HexelsEdge` scheme.
-3. Copy `Config/LocalSigning.example.xcconfig` to
-   `Config/LocalSigning.xcconfig`, then set your own Team ID. The local file is
-   ignored; the shared project contains no personal team/account identifiers.
-   Choose your own unique bundle identifier when required.
-4. Select a physical iPad or iPhone, enable Developer Mode and run. Camera
-   permission is requested when starting capture. Prepared-scene training does
-   not require LiDAR. LiDAR improves initial geometry and can supply a separate
-   captured surface; physical non-LiDAR behavior needs validation.
+Use an Apple silicon Mac with Xcode and a device running iOS or iPadOS 18
+or later. Training requires an Apple7 or newer GPU.
 
-A local unsigned SDK build, from the `hexel_edge` directory:
+1. Open [HexelsEdge.xcodeproj](HexelsEdge.xcodeproj) in Xcode.
+2. Select the **HexelsEdge** target. In **Signing & Capabilities**, choose
+   your development team and a unique bundle identifier. To keep your team
+   setting local, copy `Config/LocalSigning.example.xcconfig` to
+   `Config/LocalSigning.xcconfig` and set `DEVELOPMENT_TEAM` there.
+3. Connect your iPhone or iPad, enable Developer Mode, select the device
+   as the run destination, and run the **HexelsEdge** scheme.
 
-```bash
-xcodebuild -project apple/iOS/HexelsEdge.xcodeproj \
-  -scheme HexelsEdge -configuration Release \
-  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+Xcode fetches [ColmapSparse](https://github.com/lanxinger/colmap-metal)
+for camera alignment. For an optional depth preview of the first photo,
+run this command from `hexel_edge/` on the Mac before building.
+
+```sh
+sh apple/iOS/install-depth-model.sh
 ```
 
-An unsigned build verifies compilation, not installation or camera behavior.
-Simulator layout checks do not establish physical phone performance. Internal
-project/module identifiers retain the original `HexelsEdge`/`HexelsMetal` names;
-the displayed app name is **Hexel Edge**.
+The script downloads and compiles Depth Anything V2 Small. Without it,
+the app estimates depth from pairs of photos.
 
-## Capture and refine
+## Capture or import
 
-Choose **Capture scene**, use a small static well-lit scene, and move slowly
-sideways and around it with overlapping views. The app accepts frames only with
-normal tracking and translated viewpoints. Choose 24/48/64 frames and 640/1280 pixel
-long edge within device limits. Finish requires at least 12 accepted views, a
-12 cm translated baseline and 64 valid seed cells. Unsupported color metadata,
-resource pressure, interruptions and failed publication produce explicit errors.
+In **Memories**, choose **Capture** for a guided scan or **Import** for
+8–256 photos or a video up to five minutes long. Move sideways between
+shots so nearby objects shift against the background. Keep the subject
+still and avoid changes in zoom. If alignment fails, try a shorter
+sequence with more overlap and fewer blurred frames.
 
-Finishing pauses capture and privately validates a complete calibrated bundle
-before opening it in the scene studio. Choose a bounded quality preset, inspect
-reference/reconstruction images, train, pause/save, and test interpolated camera
-views. Resolution or training-view changes begin a separate fit from prepared
-seeds; update-budget changes preserve the current fit. Population remains fixed.
+Keep the app in the foreground. Use **Pause and save** to stop and
+**Resume building** to continue. Training also pauses when the device
+gets too hot or runs low on memory.
 
-Under **Surfaces**, inspect/export the captured ARKit OBJ when available, or
-prepare colored PLY patches from trained Hexels. Captured geometry can use the
-entire AR tracking session. Reserved RGB/depth seed frames are excluded from
-optimization, while pose/feature tracking uses all-session observations; these
-are not blind held-out geometry estimates. Surface patches are independent and
-may overlap or have gaps; they are not fused or watertight meshes.
+## Explore and refine
 
-## Privacy and lifecycle
+- **Orbit** rotates around a surface you tap. **Look** turns in place.
+  In **Walk**, drag vertically to move forward or back and horizontally
+  to step sideways.
+- Pan with two fingers, pinch to zoom, or double-tap to reset.
+- **Photo texture** projects nearby training photos onto the Hexels.
+  Tap the photo icon to see the learned colors alone.
+- **Refine further** continues from the saved fit. **Long refinement**
+  sets a target of 10,000 or 30,000 total steps. **Fit view colors**
+  adds view-dependent color to an existing fit.
 
-Camera images, depth, scene state and captured-scene evaluation remain in private
-app storage, excluded from backup. Processing has no networking dependency or
-scene-upload implementation. Export is an explicit user action. Cloud-backed
-source files and destinations chosen in the system share sheet remain the
-user's choice; no blanket claim is made about every OS service.
+Use **More options → Advanced studio** to open a
+[prepared scene](../README.md#prepared-scene-format) or adjust training settings.
 
-Prepared folders can also be transferred over USB Finder File Sharing to the
-app's Documents/Benchmarks folder. A ZIP can be extracted in Files before
-choosing **Open scene**. Import creates a separate private training copy. Public
-benchmark reports may be placed in Documents/Reports; captured-scene reports
-remain private with that scene until explicitly shared.
+## Export and backup
 
-Capture and training keep the screen awake, restore its previous idle setting,
-and stop or pause on backgrounding, memory/thermal pressure or battery limits.
-Atomic periodic checkpoints limit lost work; they do not guarantee zero loss
-from an abrupt process kill. Multiple simultaneous app scenes are disabled.
+**Make a movie** exports a silent MP4. **Prepare 3D file** saves a
+`.hexview` without source photos. **Create surface** builds a colored mesh.
+Areas seen from too few angles can have holes.
 
-Battery percentages are coarse whole-device readings; charging intervals
-invalidate discharge comparisons. Thermal state is categorical, not Celsius.
-Process footprint and Metal allocation overlap and must not be added together.
-No universal runtime, battery-life or phone-quality promise follows from the
-available prototype.
+**Prepare offline web page** saves an interactive HTML file. **Include
+photo texture** embeds up to 24 resized photos that anyone with the file
+can extract. Choose **Hexels only** to leave them out.
 
-See [engine and numeric checks](../README.md) and [capture fixture commands](Tests/README.md).
+Memories are stored locally and excluded from automatic backups. Before
+removing the app, open the memory's menu and choose **Back up memory**.
+Save the `.hexmemory` file outside the app. It contains unencrypted
+photos that may include location data. Use **Import → Restore backup**
+to open a copy.
+
+[Mac CLI](../README.md) · [Native tests](Tests/README.md)

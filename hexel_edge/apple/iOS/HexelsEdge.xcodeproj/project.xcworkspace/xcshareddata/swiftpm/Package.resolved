@@ -1,0 +1,15 @@
+{
+  "originHash" : "98cfaf2dede4bb822115fa05aeae4f22a33508dc1c38f3442aae2eebefab1ad9",
+  "pins" : [
+    {
+      "identity" : "colmap-metal",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/lanxinger/colmap-metal.git",
+      "state" : {
+        "revision" : "05f44a0a5b9b22a1e51e18862a9fc23ffb46a2c6",
+        "version" : "0.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}

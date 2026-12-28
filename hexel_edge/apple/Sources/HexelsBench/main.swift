@@ -10,11 +10,13 @@ struct Options {
     var values: [String:String] = [:]
     init() throws {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard let first = args.first, ["train","render","inspect"].contains(first) else {
-            throw HexelsError.invalid("Usage: hexels-bench train|render|inspect --bundle PATH [--output PATH] [--steps 1000] [--mode full|appearance] [--recipe standard|detail] [--resume checkpoint.hextrain] [--memory-mib 512] [--max-intersections 2000000] [--checkpoint-every 250]")
+        guard let first = args.first, ["train","render","photo-render","inspect","export","surface","score-device"].contains(first) else {
+            throw HexelsError.invalid("Usage: hexels-bench train|render|photo-render|inspect|export|surface|score-device --bundle PATH [--evaluation PAIRED --long-edge N] [--output PATH] [--steps 1000] [--coarse-steps N] [--gradient-stride 1|2] [--mode full|appearance] [--recipe standard|detail] [--resume checkpoint.hextrain] [--memory-mib 512] [--max-intersections 2000000] [--checkpoint-every 250]")
         }
         command = first
-        let allowed: Set<String> = ["bundle","output","steps","mode","recipe","resume","memory-mib","max-intersections","checkpoint-every"]
+        let allowed: Set<String> = first == "score-device"
+            ? ["bundle", "evaluation", "resume", "long-edge", "output", "memory-mib", "max-intersections"]
+            : ["bundle","output","steps","mode","recipe","resume","memory-mib","max-intersections","checkpoint-every","coarse-steps","gradient-stride"]
         var index = 1
         while index < args.count {
             let key = String(args[index].dropFirst(2))
@@ -67,13 +69,18 @@ func writePNG(_ pixels:[SIMD4<Float>], width:Int, height:Int, to url:URL) throws
     guard CGImageDestinationFinalize(destination) else { throw HexelsError.invalid("Cannot save output PNG") }
 }
 
-func evaluate(_ trainer:MetalHexelTrainer, bundle:SceneBundle, output:URL?, prefix:String) throws -> [String:Any] {
+func evaluate(_ trainer:MetalHexelTrainer, bundle:SceneBundle, output:URL?, prefix:String, photoView: Bool = false) throws -> [String:Any] {
     let test = bundle.frames.filter { $0.split == "test" }
+    let training = bundle.frames.indices.filter { bundle.frames[$0].split == "train" }
     var squared: Double = 0, samples = 0
-    var perView:[Double] = []
+    var perView:[Double] = [], renderTimes:[Double] = []
     for (index,frame) in test.enumerated() {
-        let prediction = try trainer.render(camera:frame.camera,background:bundle.background)
-        let target = try bundle.image(for:frame)
+        let started = ProcessInfo.processInfo.systemUptime
+        let prediction = try photoView
+            ? trainer.renderPhotoView(camera: frame.camera, bundle: bundle, training: training)
+            : trainer.render(camera:frame.camera,background:bundle.background)
+        renderTimes.append(ProcessInfo.processInfo.systemUptime - started)
+        let target = try autoreleasepool { try bundle.image(for:frame) }
         var viewSquared:Double = 0
         for i in prediction.indices {
             let d = prediction[i]-target[i]
@@ -89,6 +96,7 @@ func evaluate(_ trainer:MetalHexelTrainer, bundle:SceneBundle, output:URL?, pref
     guard samples > 0 else { return ["views":0] }
     let mse = squared/Double(samples)
     return ["views":test.count,"rgb_mse":mse,"psnr_db":-10*log10(max(mse,1e-20)),
+        "median_render_ms":renderTimes.sorted()[test.count/2] * 1000,
         "psnr_aggregation":"pooled RGB MSE over all held-out pixels",
         "mean_view_psnr_db":perView.reduce(0,+)/Double(perView.count),"per_view_psnr_db":perView]
 }
@@ -106,6 +114,10 @@ func main() throws {
         throw HexelsError.invalid("Use a fresh --output directory; refusing to overwrite \(output.path)")
     }
     let steps = try options.positive("steps",default:1000)
+    let coarseSteps = try options.positive("coarse-steps", default: 0)
+    let gradientStride = try options.positive("gradient-stride", default: bundle.gradientStride)
+    guard gradientStride <= 2 else { throw HexelsError.invalid("--gradient-stride must be 1 or 2") }
+    let strideOverride = options.values["gradient-stride"] != nil
     guard steps <= 1_000_000 else { throw HexelsError.invalid("Step budget exceeds one million") }
     let mode = options.values["mode"] ?? "full"
     guard mode == "full" || mode == "appearance" else { throw HexelsError.invalid("--mode must be full or appearance") }
@@ -113,52 +125,71 @@ func main() throws {
     guard memoryMiB <= 16384 else { throw HexelsError.invalid("--memory-mib exceeds supported admission limit") }
     let recipe = options.values["recipe"] ?? bundle.recipeHint
     guard recipe == "standard" || recipe == "detail" else { throw HexelsError.invalid("--recipe must be standard or detail") }
-    var rates = recipe == "detail" ? TrainingConfiguration.detailRates : TrainingConfiguration.defaultRates
+    var rates = TrainingConfiguration.rates(recipe: recipe, loss: bundle.photometricLoss)
     if mode == "appearance" { for i in 0..<9 { rates[i] = 0 }; rates[19] = 0 }
     let config = TrainingConfiguration(learningRates:rates,
-        maxIntersections:try options.positive("max-intersections",default:2_000_000),maxWorkingSetBytes:memoryMiB*1024*1024)
+        maxIntersections:try options.positive("max-intersections",default:2_000_000),
+        maxWorkingSetBytes:memoryMiB*1024*1024,visibility:bundle.visibility,photometricLoss:bundle.photometricLoss)
+    if options.command == "score-device" {
+        try scoreDevice(options, original: bundle, output: output, configuration: config)
+        return
+    }
     let trainer: MetalHexelTrainer
     if let resume = options.values["resume"] {
         trainer = try MetalHexelTrainer.loadCheckpoint(from:URL(fileURLWithPath:resume),configuration:config)
         guard trainer.checkpointContext == bundle.fingerprint else { throw HexelsError.invalid("Checkpoint belongs to a different or unverified bundle") }
         guard trainer.learningRates == rates else { throw HexelsError.invalid("Requested mode/rates differ from the checkpoint; resume with the original mode") }
+        guard trainer.visibility == config.visibility else { throw HexelsError.invalid("Checkpoint renderer differs from the bundle") }
+        guard trainer.photometricLoss == config.photometricLoss else { throw HexelsError.invalid("Checkpoint image loss differs from the bundle") }
     }
     else {
         trainer = try MetalHexelTrainer(parameters:bundle.initialParameters,configuration:config)
         trainer.checkpointContext = bundle.fingerprint
     }
-    guard trainer.parameters.count == bundle.initialParameters.count else { throw HexelsError.invalid("Checkpoint population differs from bundle") }
+    guard trainer.parameterCount == bundle.initialParameters.count else { throw HexelsError.invalid("Checkpoint population differs from bundle") }
     let checkpointEvery = try options.positive("checkpoint-every",default:250)
     try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)
+    if options.command == "surface" {
+        let training = bundle.frames.indices.filter { bundle.frames[$0].split == "train" }
+        let fused = try V1SurfaceFusion.reconstruct(trainer: trainer, bundle: bundle, training: training,
+                                                     compact: memoryMiB < 384)
+        try SurfaceExport.writePLY(fused.surface, to: output.appendingPathComponent("surface.ply"))
+        try SurfaceExport.writeOBJ(fused.surface, to: output.appendingPathComponent("surface.obj"))
+        try record(["event":"surface", "step":trainer.stepCount, "views":fused.integratedViews,
+                    "voxel_size":fused.voxelSize, "vertices":fused.surface.vertices.count,
+                    "triangles":fused.surface.triangles.count])
+        return
+    }
+    if options.command == "export" {
+        try bundle.writeViewer(parameters: trainer.parameters, to: output.appendingPathComponent("scene.hexview"))
+        try record(["event":"export", "step":trainer.stepCount, "cameras":bundle.frames.count])
+        return
+    }
     let logURL = output.appendingPathComponent("events.jsonl")
     FileManager.default.createFile(atPath:logURL.path,contents:nil)
     let log = try FileHandle(forWritingTo:logURL); defer { try? log.close() }
     try record(["event":"start","device":trainer.deviceName,"system":ProcessInfo.processInfo.operatingSystemVersionString,
-        "physical_memory_bytes":ProcessInfo.processInfo.physicalMemory,"mode":mode,"recipe":recipe,"primitives":trainer.parameters.count/20,
-        "start_step":trainer.stepCount,"requested_steps":steps,"memory_admission_bytes":config.maxWorkingSetBytes,
-        "bundle_sha256":bundle.fingerprint],to:log)
-    let initial = try evaluate(trainer,bundle:bundle,output:output,prefix:"initial")
-    if options.command == "render" {
-        try record(["event":"evaluation","metrics":initial],to:log); return
+        "physical_memory_bytes":ProcessInfo.processInfo.physicalMemory,"mode":mode,"recipe":recipe,
+        "photometric_loss":trainer.photometricLoss.rawValue,"primitives":trainer.parameterCount/20,
+        "start_step":trainer.stepCount,"requested_steps":steps,"coarse_steps":coarseSteps,"memory_admission_bytes":config.maxWorkingSetBytes,
+        "gradient_stride":gradientStride,"stride_override":strideOverride,"bundle_sha256":bundle.fingerprint],to:log)
+    let photoView = options.command == "photo-render"
+    let initial = try evaluate(trainer,bundle:bundle,output:output,prefix:photoView ? "photo" : "initial",photoView: photoView)
+    if options.command == "render" || photoView {
+        try record(["event":"evaluation","renderer":options.command,"step":trainer.stepCount,"metrics":initial],to:log); return
     }
     var times:[Double] = [], peakBytes:UInt64 = 0, peakGPU = 0, peakPairs = 0
     let started = Date(), initialStep = trainer.stepCount
     var initialLoss:Float = 0, finalLoss:Float = 0
-    // At most two decoded training targets. RGB targets use encoded sRGB values,
-    // matching benchmark tensors rather than silently linearizing their transfer.
-    var cache:[Int:[SIMD4<Float>]] = [:], cacheOrder:[Int] = []
+    let stream = try TrainingStream(bundle: bundle, order: bundle.viewOrder.map(Int.init))
+    var visited = Set<Int>()
     for iteration in 0..<steps {
         let t = Date()
-        let frameID = Int(bundle.viewOrder[trainer.stepCount % bundle.viewOrder.count])
-        let frame = bundle.frames[frameID]
-        let target:[SIMD4<Float>]
-        if let stored = cache[frameID] { target = stored }
-        else {
-            target = try bundle.image(for:frame)
-            if cacheOrder.count == 2 { cache.removeValue(forKey:cacheOrder.removeFirst()) }
-            cache[frameID] = target; cacheOrder.append(frameID)
-        }
-        let loss = try trainer.step(camera:frame.camera,target:target,background:bundle.background)
+        let sample = try stream.sample(step: trainer.stepCount, coarseSteps: coarseSteps, prefetch: iteration + 1 < steps)
+        let sampled = strideOverride ? gradientStride == 2 : bundle.usesSampledGradients(step: trainer.stepCount)
+        let loss = try trainer.step(camera:sample.camera,target:sample.pixels,background:bundle.background,
+                                    sampledBackward:sampled)
+        visited.insert(sample.frameIndex)
         if iteration == 0 { initialLoss = loss }; finalLoss = loss
         times.append(Date().timeIntervalSince(t))
         let memory = footprint(); peakBytes=max(peakBytes,max(memory.current,memory.peak))
@@ -178,6 +209,8 @@ func main() throws {
     let sorted = times.sorted(), warm = Array(times.dropFirst(min(10,times.count/4))).sorted()
     let summary:[String:Any] = ["schema":1,"device":trainer.deviceName,"start_step":initialStep,"end_step":trainer.stepCount,
         "training_seconds":trainingSeconds,"mean_step_seconds":times.reduce(0,+)/Double(times.count),
+        "distinct_training_views":visited.count,"coarse_steps":coarseSteps,"gradient_stride":gradientStride,
+        "stride_override":strideOverride,
         "median_step_seconds":sorted[sorted.count/2],"warm_median_step_seconds":warm[warm.count/2],
         "p95_step_seconds":sorted[min(sorted.count-1,Int(Double(sorted.count)*0.95))],
         "peak_process_physical_footprint_bytes":peakBytes,"sampled_peak_metal_allocated_bytes":peakGPU,

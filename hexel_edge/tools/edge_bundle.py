@@ -1,4 +1,4 @@
-"""Prepare bounded, calibrated V1 bundles for the native Apple prototype.
+"""Prepare calibrated V1 bundles for the Apple app.
 
 Only NumPy and Pillow are required. COLMAP seeds are re-triangulated from
 selected training observations; DTU seeds are a training-mask visual hull.
@@ -228,8 +228,7 @@ def load_colmap(source: Path, images: str = "images", model_path: str | None = N
         if camera_id not in cameras:
             raise ValueError(f"Image {name} references missing camera {camera_id}")
         w, h, source_k = cameras[camera_id]
-        # COLMAP uses image corners: the first pixel center is (0.5, 0.5).
-        # The native prototype instead evaluates rays at integer centers.
+        # Convert COLMAP's half-pixel centers to integer pixel centers.
         k = source_k.copy()
         k[:2, 2] -= .5
         observations = {point_id: xy-.5 for point_id, xy in observations.items()}
@@ -498,7 +497,7 @@ def write_bundle(output: Path, frames: list[Frame], train_names: list[str],
                  pixels: list[np.ndarray], parameters: np.ndarray,
                  background: np.ndarray, seed: int, steps: int, provenance: dict,
                  *, recipe_hint: str | None = None) -> dict:
-    """Write a new native bundle; refuse overwriting prior experiment artifacts."""
+    """Write a bundle to a new directory."""
     if output.exists():
         raise FileExistsError(f"Bundle already exists: {output}")
     if steps < 1:

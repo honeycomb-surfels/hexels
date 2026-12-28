@@ -17,6 +17,64 @@ final class RendererTests {
 
     private let background = SIMD3<Float>(0.07, 0.11, 0.17)
 
+    func testSampledBackwardPhasesRecoverDenseGradient() throws {
+        try requireMetal()
+        let seeds = (IndependentReference.fixture(z: 3.1) + IndependentReference.fixture()).map(Float.init)
+        let view = try camera(ReferenceCamera()).resized(width: 35, height: 19)
+        let target = Array(repeating: SIMD4<Float>(0.31, 0.77, 0.14, 1), count: view.width * view.height)
+        for loss in [HexelPhotometricLoss.publishedV1, .meanSquaredError] {
+            let trainer = try MetalHexelTrainer(parameters: seeds, configuration: .init(photometricLoss: loss))
+            let full = try trainer.lossAndGradients(camera: view, target: target, background: background)
+            var sum = Array(repeating: Float(0), count: seeds.count)
+            for phase in 0..<4 {
+                let partial = try trainer.lossAndGradients(camera: view, target: target, background: background, samplePhase: phase)
+                try expectEqual(partial.loss, full.loss, accuracy: 1e-6)
+                for i in sum.indices { sum[i] += partial.gradients[i] / 4 }
+            }
+            for i in sum.indices { try expectEqual(sum[i], full.gradients[i], accuracy: 1e-5) }
+            try expectThrows(try trainer.lossAndGradients(camera: view, target: target, background: background, samplePhase: 4))
+        }
+    }
+
+    func testTiledUHDMatchesFullRenderAndCropCanRefine() throws {
+        try requireMetal()
+        let seeds = (IndependentReference.fixture(z: 3.1) + IndependentReference.fixture()).map(Float.init)
+        let full = try camera(ReferenceCamera()).resized(width: 3840, height: 2160)
+        let engine = try MetalHexelTrainer(parameters: seeds)
+        let referenceEngine = try MetalHexelTrainer(parameters: seeds,
+            configuration: TrainingConfiguration(maxWorkingSetBytes: 1024 * 1024 * 1024))
+        try expectThrows(try engine.render(camera: full, background: background))
+        let reference = try referenceEngine.render(camera: full, background: background)
+        let tiles = try ImageRegion.tiles(width: full.width, height: full.height)
+        try expectEqual(tiles.count, 40)
+        try expectEqual(tiles.reduce(0) { $0 + $1.width * $1.height }, full.width * full.height)
+        try expectThrows(try full.cropped(to: ImageRegion(x: 3839, y: 0, width: 2, height: 1)))
+
+        let tiled = try engine.renderTiled(camera: full, background: background)
+        var maximumError = 0
+        for (index, pixel) in reference.enumerated() {
+            for channel in 0..<3 {
+                let expected = Int((min(1, max(0, pixel[channel])) * 255).rounded())
+                maximumError = max(maximumError, abs(Int(tiled.image.rgba[index * 4 + channel]) - expected))
+            }
+        }
+        try expect(maximumError <= 1, "Tiled UHD output should differ by at most one encoding level")
+        let scored = try engine.renderTiled(camera: full, background: background, target: tiled.image)
+        try expectLessThan(try requireValue(scored.rgbMSE), 0.00002)
+
+        let region = ImageRegion(x: 1664, y: 824, width: 512, height: 512)
+        var initial = seeds
+        initial[9] += 0.2; initial[29] -= 0.15
+        let refiner = try MetalHexelTrainer(parameters: initial)
+        let crop = try full.cropped(to: region)
+        let target = try tiled.image.trainingPixels(in: region, background: background)
+        let before = try refiner.lossAndGradients(camera: crop, target: target, background: background).loss
+        for _ in 0..<40 { try refiner.step(camera: crop, target: target, background: background) }
+        let after = try refiner.lossAndGradients(camera: crop, target: target, background: background).loss
+        try expectLessThan(after, before)
+        try expectEqual(refiner.stepCount, 40)
+    }
+
     func testIndependentReferenceAtFrontFacingCenter() throws {
         var p = IndependentReference.fixture()
         p[0] = 0; p[1] = 0; p[5] = 1; p[6] = 0; p[7] = 0; p[8] = 0
@@ -168,6 +226,32 @@ final class RendererTests {
         }
     }
 
+    func testPublishedV1VisibilityCullsNearCentersAndSurvivesRestore() throws {
+        try requireMetal()
+        var c = ReferenceCamera()
+        c.width = 64; c.height = 48; c.fx = 55; c.fy = 55; c.cx = 31.5; c.cy = 23.5; c.origin = .zero
+        var p = IndependentReference.fixture(z: 0.1)
+        p[0] = 0; p[1] = 0; p[3] = log(0.4); p[4] = log(0.4)
+        p[5] = sqrt(0.75); p[6] = 0; p[7] = 0.5; p[8] = 0
+        let conservative = try MetalHexelTrainer(parameters: p.map(Float.init))
+        let published = try MetalHexelTrainer(parameters: p.map(Float.init),
+            configuration: TrainingConfiguration(visibility: .publishedV1))
+        let ordinary = try conservative.render(camera: camera(c), background: background)
+        try expect(ordinary.contains { $0.w > 0.2 }, "The tilted support crosses the near plane")
+        let reproduction = try published.render(camera: camera(c), background: background)
+        try expect(reproduction.allSatisfy { $0 == SIMD4(background.x, background.y, background.z, 0) })
+        try expectEqual(published.lastIntersectionCount, 0)
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let checkpoint = directory.appendingPathComponent("checkpoint.hexstate")
+        try published.saveCheckpoint(to: checkpoint)
+        let restored = try MetalHexelTrainer.loadCheckpoint(from: checkpoint)
+        try expectEqual(restored.visibility, .publishedV1)
+        try expectEqual(try restored.render(camera: camera(c), background: background), reproduction)
+    }
+
     func testEarlyTerminationSkipsThresholdCrossingPrimitive() throws {
         try requireMetal()
         var c = ReferenceCamera()
@@ -186,6 +270,36 @@ final class RendererTests {
         let expected = IndependentReference.render(parameters: p, camera: c)[0]
         for channel in 0..<4 { try expectEqual(Double(actual[channel]), expected[channel], accuracy: 3e-6) }
         try expectEqual(Double(actual.w), 1 - 0.015 * 0.015, accuracy: 3e-6)
+    }
+
+    func testDepthOrderingWithTiesAndSparseEdgeTiles() throws {
+        try requireMetal()
+        var c = ReferenceCamera()
+        c.width = 35; c.height = 7; c.cx = 16; c.cy = 3
+        // More than 256 visible planes, repeated depths with different colors,
+        // overlapping tile ranges and early alpha termination.
+        var rows: [Double] = []
+        for i in 0..<320 {
+            var row = IndependentReference.fixture(z: 2 + Double((i * 29) % 32) / 32)
+            row[0] = Double((i * 13) % 17 - 8) / 3
+            row[9] = Double(i % 7) / 7
+            rows += row
+        }
+        // Split the visible rows across two projection workers. The invisible
+        // rows have zero opacity and must leave the oracle render unchanged.
+        var padded = rows
+        var transparent = IndependentReference.fixture()
+        transparent[18] = -1000
+        padded.insert(contentsOf: Array(repeating: transparent, count: 8192).joined(), at: 160 * 20)
+        let engine = try MetalHexelTrainer(parameters: padded.map(Float.init))
+        let actual = try engine.render(camera: camera(c), background: background)
+        let expected = IndependentReference.render(parameters: rows, camera: c)
+        try expectGreaterThan(engine.lastIntersectionCount, 320)
+        for (a, b) in zip(actual, expected) {
+            for channel in 0..<4 {
+                try expectEqual(Double(a[channel]), b[channel], accuracy: 4e-5)
+            }
+        }
     }
 
     func testAlphaSaturationAndSoftnessFloorStopTheirGradients() throws {
@@ -243,6 +357,22 @@ final class RendererTests {
         }
         try expectLessThan(engine.allocatedGPUBytes - warmBytes, 4 * 1024 * 1024,
                            "Repeated steps/renders must release transient buffers after warmup")
+
+        // Exercise reused SSIM buffers, a different row stride with the same
+        // pixel count, and a smaller view. Compare against fresh allocations.
+        let pooled = try MetalHexelTrainer(parameters: p.map(Float.init),
+            configuration: .init(photometricLoss: .publishedV1))
+        for (width, height, gray) in [(35, 19, 0.2), (35, 19, 0.8), (19, 35, 0.4), (11, 9, 0.6)] {
+            let view = try camera(c).resized(width: width, height: height)
+            let pixels = Array(repeating: SIMD4<Float>(repeating: Float(gray)), count: width * height)
+            let reused = try pooled.lossAndGradients(camera: view, target: pixels, background: background)
+            pooled.releaseTrainingWorkspace()
+            let fresh = try pooled.lossAndGradients(camera: view, target: pixels, background: background)
+            try expectEqual(reused.loss, fresh.loss, accuracy: 1e-6)
+            for i in fresh.gradients.indices {
+                try expectEqual(reused.gradients[i], fresh.gradients[i], accuracy: 1e-5)
+            }
+        }
     }
 
     func testOptimizerReducesLossAndCheckpointPreservesNextUpdate() throws {
@@ -279,6 +409,60 @@ final class RendererTests {
         try restored.step(camera: camera(c), target: target, background: background)
         for (a, b) in zip(engine.parameters, restored.parameters) {
             try expectEqual(a, b, accuracy: 1e-7, "Adam moments/step must survive save and reload")
+        }
+    }
+
+    func testAdaptiveReplacementResetsMoments() throws {
+        try requireMetal()
+        var plane = IndependentReference.fixture(z: 3).map(Float.init)
+        plane[3] = log(3); plane[4] = log(3)
+        plane[5] = 1; plane[6] = 0; plane[7] = 0; plane[8] = 0
+        var weak = plane
+        weak[2] = 2
+        weak[18] = -4.8
+        let view = try camera(ReferenceCamera()).resized(width: 26, height: 22)
+        let target = Array(repeating: SIMD4<Float>(1, 0, 0, 1), count: view.width * view.height)
+        let rates = [Float](repeating: 0.00001, count: 20)
+        let trainer = try MetalHexelTrainer(parameters: plane + weak, configuration: .init(learningRates: rates))
+        for _ in 0..<220 { try trainer.step(camera: view, target: target, background: background, densify: true) }
+        try expectEqual(trainer.lastDensifiedCount, 0)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let checkpoint = directory.appendingPathComponent("adaptive.hexstate")
+        try trainer.saveCheckpoint(to: checkpoint)
+        let unsupported = try MetalHexelTrainer.loadCheckpoint(from: checkpoint)
+        var away = ReferenceCamera()
+        away.origin.z = 10
+        let empty = try camera(away).resized(width: view.width, height: view.height)
+        try unsupported.step(camera: empty, target: target, background: background, densify: true)
+        try expectEqual(unsupported.lastDensifiedCount, 0)
+        let baseline = try MetalHexelTrainer.loadCheckpoint(from: checkpoint)
+        try baseline.step(camera: view, target: target, background: background)
+        try expectEqual(baseline.lastDensifiedCount, 0)
+        try trainer.step(camera: view, target: target, background: background, densify: true)
+        try expectEqual(trainer.lastDensifiedCount, 1)
+        try expectEqual(trainer.parameterCount, 40)
+        try expectEqual(trainer.parameters[22], 3, accuracy: 0.05)
+        try expectEqual(Array(trainer.parameters[29...31]), [1, 0, 0])
+        for i in 0..<20 { try expectEqual(trainer.parameters[i], baseline.parameters[i], accuracy: 1e-6) }
+        let originalLoss = try baseline.lossAndGradients(camera: view, target: target, background: background).loss
+        let updatedLoss = try trainer.lossAndGradients(camera: view, target: target, background: background).loss
+        try expectLessThan(updatedLoss, originalLoss)
+        // Check both optimizer arrays in the checkpoint. The low-opacity
+        // cell previously had a nonzero gradient and both moments were live.
+        func moments(_ engine: MetalHexelTrainer) throws -> [Float] {
+            try engine.saveCheckpoint(to: checkpoint)
+            let data = try Data(contentsOf: checkpoint)
+            return data.suffix(2 * 40 * 4).withUnsafeBytes { bytes in
+                (0..<80).map { bytes.loadUnaligned(fromByteOffset: 4 * $0, as: Float.self) }
+            }
+        }
+        let original = try moments(baseline), updated = try moments(trainer)
+        for start in [0, 40] {
+            for i in start..<(start + 20) { try expectEqual(original[i], updated[i], accuracy: 1e-6) }
+            try expect(original[(start + 20)..<(start + 40)].contains { $0 != 0 })
+            try expect(updated[(start + 20)..<(start + 40)].allSatisfy { $0 == 0 })
         }
     }
 

@@ -3,6 +3,84 @@ import HexelsMetal
 import simd
 
 final class CaptureGeometryTests {
+    func testPathSupport() throws {
+        let center = try view().camera
+        var moved = matrix_identity_float4x4
+        moved.columns.3.x = 0.5
+        let right = try view(cameraToWorld: moved).camera
+        let pixels = (0..<25).map { SIMD4<Float>(repeating: $0.isMultiple(of: 2) ? 0.1 : 0.9) }
+            .map { SIMD4($0.x, $0.y, $0.z, 1) }
+        let shifted = Array(pixels.dropFirst()) + [pixels[0]]
+        var depth = [SIMD2<Float>](repeating: SIMD2(2, 1), count: 25)
+        depth[7] = SIMD2(2, 0.2)
+        depth[8] = SIMD2(.nan, 1)
+        let score = try ViewSupport.measure(camera: center, depth: depth, left: (center, pixels), right: (right, shifted))
+        try expectEqual(score.coverage, 23.0 / 25, accuracy: 1e-5)
+        try expectEqual(score.agreement, 18.0 / 25, accuracy: 1e-5)
+        let conflict = try ViewSupport.measure(camera: center, depth: depth, left: (center, pixels), right: (right, pixels))
+        try expectEqual(conflict.agreement, 0)
+        try expectThrows(try ViewSupport.measure(camera: center, depth: [], left: (center, pixels), right: (right, shifted)))
+    }
+
+    func testRelativeDepthAndExposure() throws {
+        let anchors = (1...200).map { i -> SIMD2<Float> in
+            let x = Float(i) * 0.01
+            return SIMD2(x, i % 13 == 0 ? 2 : 0.2 + 0.4 * x)
+        }
+        let fit = try requireValue(RelativeDepth.calibration(anchors))
+        try expectEqual(fit.x, 0.4, accuracy: 1e-4)
+        try expectEqual(fit.y, 0.2, accuracy: 1e-4)
+        try expect(RelativeDepth.calibration(Array(anchors.prefix(10))) == nil)
+        try expect(RelativeDepth.calibration(Array(repeating: SIMD2(1,2), count: 100)) == nil)
+        try expect(RelativeDepth.calibration(anchors.map { SIMD2(-$0.x,$0.y) }) == nil)
+        let far = try CaptureDepthMap(width: 1, height: 1, meters: [20])
+        let camera = try view()
+        var depth = [SIMD2<Float>](repeating: SIMD2(2, 1), count: 25)
+        depth[0] = .zero
+        let draft = try RelativeDepth.draftPixels(from: camera, camera: camera.camera, depth: depth)
+        try expectEqual(draft[0], SIMD4(0.08, 0.08, 0.08, 1))
+        try expectEqual(draft[12].x, 80 / 255, accuracy: 1e-5)
+        var moved = matrix_identity_float4x4
+        moved.columns.3.x = 0.5
+        let shifted = try RelativeDepth.draftPixels(from: camera, camera: view(cameraToWorld: moved).camera, depth: depth)
+        try expectEqual(shifted[12].x, 120 / 255, accuracy: 1e-5)
+        try expectEqual(shifted[14], draft[0])
+        try expectThrows(try RelativeDepth.draftPixels(from: camera, camera: camera.camera, depth: []))
+        try expect(try CaptureGeometry.depthSamples(depth: far, view: camera).isEmpty)
+        let distant = try CaptureGeometry.depthSamples(depth: far, view: camera, depthRange: 0.2...100)
+        try expectEqual(distant.count, 1)
+        var seeds = try CaptureSeedAccumulator()
+        try seeds.add(distant)
+        let measured = try seeds.parameters()
+        let point = distant[0]
+        let extra = CaptureSample(position: point.position, normal: point.normal, color: .zero, radius: 0.01)
+        try seeds.add([extra], fillingGapsOnly: true)
+        try expectEqual(try seeds.parameters(), measured)
+        let color = [SIMD4<Float>(1,0.25,0.1,0.8)]
+        let adjusted = TrainingExposure.apply(color, gain: 1.2)
+        try expectEqual(adjusted[0].x, 1)
+        try expectEqual(adjusted[0].y, 0.3, accuracy: 1e-6)
+        try expectEqual(adjusted[0].w, 0.8)
+        try expectEqual(TrainingExposure.apply(color, gain: .nan), color)
+    }
+
+    func testShuffledTrainingCoverageAndDistantFootprints() throws {
+        let frames = [0, 2, 3, 8, 9, 10, 12, 13]
+        let order = try CaptureGeometry.trainingOrder(frames)
+        try expectEqual(order.count, 128 * frames.count)
+        try expectEqual(order, try CaptureGeometry.trainingOrder(frames))
+        for i in stride(from: 0, to: order.count, by: frames.count) {
+            try expectEqual(order[i..<(i + frames.count)].sorted(), frames.map(UInt32.init))
+        }
+        try expect(Array(order.prefix(8)) != Array(order.suffix(8)))
+        try expectThrows(try CaptureGeometry.trainingOrder([1, 1]))
+        try expectThrows(try CaptureGeometry.trainingOrder([2048]))
+        var seeds = try CaptureSeedAccumulator(voxelSize: 0.01, maxCells: 150_000)
+        try seeds.add([CaptureSample(position: [0, 0, 20], normal: [0, 0, -1], color: [1, 0, 0], radius: 0.2)])
+        try expectEqual(exp(try seeds.parameters()[3]), 0.03, accuracy: 1e-6)
+        try expectEqual(exp(try seeds.parameters(wideSceneCenter: .zero)[3]), 0.2, accuracy: 1e-6)
+    }
+
     private func view(width: Int = 5, height: Int = 5, cameraToWorld: simd_float4x4 = matrix_identity_float4x4) throws -> CaptureView {
         var bytes: [UInt8] = []
         for y in 0..<height { for x in 0..<width { bytes += [UInt8(x*40),UInt8(y*40),100,255] } }
@@ -56,6 +134,7 @@ final class CaptureGeometryTests {
     }
 
     func testNovelCameraInterpolationEndpointsShortestArcAndAdmission() throws {
+        try checkFreeCamera()
         func camera(angle: Float, position: SIMD3<Float>, k: [Float], near: Float = 0.2, width: Int = 5) -> HexelCamera {
             var matrix = simd_float4x4(simd_quatf(angle:angle,axis:SIMD3<Float>(0,0,1)))
             matrix.columns.3 = SIMD4(position,1)
@@ -72,6 +151,19 @@ final class CaptureGeometryTests {
         try expectEqual(m[0],c,accuracy:1e-6); try expectEqual(m[4],c,accuracy:1e-6)
         try expectEqual(m[1],-c,accuracy:1e-6); try expectEqual(m[5],c,accuracy:1e-6)
         try expectEqual([m[3],m[7],m[11]],[1,2,3])
+        let orbit = try CaptureGeometry.orbitCamera(middle, yaw: 0.18, pitch: -0.42, distance: 3, zoom: 2)
+        try expectEqual(orbit.intrinsics, [12,16,2.5,3])
+        for i in [0,4,8] {
+            let d = orbit.cameraToWorld
+            try expectEqual(d[i+3] + 3 * d[i+2], m[i+3] + 3 * m[i+2], accuracy: 1e-5)
+        }
+        try expectThrows(try CaptureGeometry.orbitCamera(a, yaw: .nan, pitch: 0, distance: 1, zoom: 1))
+        try expectThrows(try CaptureGeometry.orbitCamera(a, yaw: 0, pitch: 0, distance: -1, zoom: 1))
+        try expectThrows(try CaptureGeometry.orbitCamera(a, yaw: 0, pitch: 0, distance: 1, zoom: 0))
+        try expectThrows(try CaptureGeometry.inspectionStart([a]))
+        let close = camera(angle: 0, position: SIMD3(0.01, 0, 0), k: a.intrinsics)
+        try expectEqual(try CaptureGeometry.inspectionStart([b, a, close]), 1.5)
+        try expectEqual(try CaptureGeometry.inspectionStart([close, a, b]), 0.5)
         let before = camera(angle:170 * .pi/180,position:.zero,k:[4,4,2,2])
         let after = camera(angle:-170 * .pi/180,position:.zero,k:[4,4,2,2])
         let shortest = try CaptureGeometry.interpolatedCamera(before,after)
@@ -82,6 +174,71 @@ final class CaptureGeometryTests {
         try expectThrows(try CaptureGeometry.interpolatedCamera(a,b,fraction:1.1))
         try expectThrows(try CaptureGeometry.interpolatedCamera(a,camera(angle:0,position:.zero,k:[4,4,2,2],width:4)))
         try expectThrows(try CaptureGeometry.interpolatedCamera(a,camera(angle:0,position:.zero,k:[0,4,2,2])))
+    }
+
+    private func checkFreeCamera() throws {
+        let base = HexelCamera(width: 640, height: 360, intrinsics: [500, 375, 307.5, 161.5],
+                               cameraToWorld: CaptureGeometry.rowMajor(matrix_identity_float4x4))
+        func axis(_ camera: HexelCamera, _ i: Int) -> SIMD3<Float> {
+            let m = camera.cameraToWorld
+            return SIMD3(m[i], m[i+4], m[i+8])
+        }
+        func basis(_ camera: HexelCamera) -> simd_float3x3 {
+            simd_float3x3(columns: (axis(camera, 0), axis(camera, 1), axis(camera, 2)))
+        }
+        var offset = CaptureCameraOffset()
+        try expect(offset.isValid && !offset.hasFocus && offset.focusDepth == 0)
+        try expectEqual(try offset.camera(from: base).cameraToWorld, base.cameraToWorld)
+        try offset.look(yaw: .pi / 2, pitch: 0)
+        try offset.pan(right: 0.25, down: -0.5)
+        try offset.dolly(forward: 0.75)
+        let moved = try offset.camera(from: base)
+        try expectLessThan(simd_distance(axis(moved, 3), SIMD3(0.75, -0.5, -0.25)), 1e-5)
+        try offset.look(yaw: -0.1, pitch: 0.2, roll: -0.35)
+        try offset.setZoom(1.5)
+        let before = try offset.camera(from: base)
+        try expectEqual(axis(before, 3), axis(moved, 3))
+        try expectEqual(before.intrinsics, [750, 562.5, 307.5, 161.5])
+        try offset.focus(at: [0.75, 0.25], depth: 3, from: base)
+        let ray = SIMD3<Float>(172 / 750, -72 / 562.5, 1)
+        let anchor = axis(before, 3) + basis(before) * (ray * 3)
+        try offset.pan(right: 0.12, down: -0.08)
+        try offset.dolly(forward: 0.4)
+        for _ in 0..<1_000 { try offset.orbit(yaw: 0.004, pitch: -0.002) }
+        let after = try offset.camera(from: base)
+        let local = basis(after).transpose * (anchor - axis(after, 3))
+        try expectLessThan(simd_distance(local, ray * 3 - SIMD3(0.12, -0.08, 0.4)), 1e-5)
+        try expectEqual(offset.focusDepth, 2.6, accuracy: 1e-5)
+
+        // A path change carries both the eye and its orientation into the
+        // next camera's coordinate system, including the original roll.
+        var transform = simd_float4x4(simd_quatf(angle: 0.8, axis: [0, 0, 1]))
+        transform.columns.3 = [5, -3, 1, 1]
+        let next = HexelCamera(width: 640, height: 360, intrinsics: base.intrinsics,
+                               cameraToWorld: CaptureGeometry.rowMajor(transform))
+        let carried = try offset.camera(from: next)
+        for i in 0...3 {
+            let expected = basis(next) * axis(after, i) + (i == 3 ? axis(next, 3) : .zero)
+            try expectLessThan(simd_distance(axis(carried, i), expected), 1e-5)
+        }
+        let data = try JSONEncoder().encode(offset)
+        try expectLessThan(data.count, 1024)
+        try expectEqual(try JSONDecoder().decode(CaptureCameraOffset.self, from: data), offset)
+        var saved = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        saved["rotation"] = [0, 0, 0, 0]
+        let bad = try JSONDecoder().decode(CaptureCameraOffset.self, from: JSONSerialization.data(withJSONObject: saved))
+        try expect(!bad.isValid)
+        try expectThrows(try bad.camera(from: base))
+        let prior = offset
+        try expectThrows(try offset.focus(at: [0, 1], depth: base.near, from: base))
+        try expectThrows(try offset.focus(at: [1.01, 0], depth: 2, from: base))
+        try expectThrows(try offset.dolly(forward: .infinity))
+        try expectThrows(try offset.pan(right: .nan, down: 0))
+        try expectThrows(try offset.orbit(yaw: 0, pitch: .nan))
+        try expectThrows(try offset.setZoom(0))
+        try expectEqual(offset, prior)
+        try offset.dolly(forward: 3)
+        try expect(!offset.hasFocus)
     }
 
     func testDepthHolesConfidenceAndSamplingBounds() throws {
@@ -126,7 +283,7 @@ final class CaptureGeometryTests {
             try expectEqual(exp(p[j+3]),0.08,accuracy:1e-6)
             try expectEqual(p[j+18],0); try expectEqual(exp(p[j+19]),15,accuracy:1e-5)
         }
-        try expectThrows(try CaptureSeedAccumulator(voxelSize:0.1,maxCells:50_001))
+        try expectThrows(try CaptureSeedAccumulator(voxelSize:0.1,maxCells:150_001))
         try expectThrows(try seeds.add([CaptureSample(position:SIMD3(.nan,0,0),normal:SIMD3(0,0,1),color:.zero,radius:0.1)]))
         try expectThrows(try seeds.add([CaptureSample(position:SIMD3(0,0,1),normal:SIMD3(1e38,1e38,1e38),color:.zero,radius:0.1)]))
     }
@@ -193,10 +350,28 @@ final class CaptureGeometryTests {
         try expectEqual(rows.count,4)
         try expectEqual(rows[0].compactMap(Float.init),[0,0,0,0,0,1,0,128,255])
         try expectEqual(rows[3], ["3","0","1","2"])
+        let preview = try SurfaceExport.readFusedPLY(from: ply)
+        try expectEqual(preview.vertices, mesh.vertices)
+        try expectEqual(preview.triangles, mesh.triangles)
+        try expectEqual(preview.normals, mesh.normals)
+        try expectEqual(try requireValue(preview.colors), [SIMD3(0, 128 / Float(255), 1), SIMD3(1, 0, 0), SIMD3(0, 1, 0)])
+        let invalid = directory.appendingPathComponent("invalid.ply")
+        for malformed in [text.replacingOccurrences(of: "0 128 255", with: "0 128 256"),
+                          text.replacingOccurrences(of: "3 0 1 2", with: "3 0 1 3"), String(text.dropLast(3))] {
+            try malformed.write(to: invalid, atomically: true, encoding: .utf8)
+            try expectThrows(try SurfaceExport.readFusedPLY(from: invalid))
+        }
         let objRows = try String(contentsOf:obj,encoding:.utf8).split(separator:"\n")
         try expectEqual(objRows.filter { $0.hasPrefix("v ") }.count,3)
         try expectEqual(objRows.filter { $0.hasPrefix("vn ") }.count,3)
         try expectEqual(objRows.filter { $0.hasPrefix("f ") }.map(String.init),["f 1//1 2//2 3//3"])
+        let raw = directory.appendingPathComponent("capture.obj")
+        try SurfaceExport.writeOBJ(TriangleSurface(vertices: mesh.vertices, triangles: mesh.triangles), to: raw)
+        let captured = try SurfaceExport.readCapturedOBJ(from: raw)
+        try expectEqual(captured.vertices, mesh.vertices)
+        try expectEqual(captured.triangles, mesh.triangles)
+        try "v 0 0 0\nf 0 1 1\n".write(to: raw, atomically: true, encoding: .utf8)
+        try expectThrows(try SurfaceExport.readCapturedOBJ(from: raw))
         try expectThrows(try SurfaceExport.writePLY(mesh,to:ply))
         try expectThrows(try TriangleSurface(vertices:[SIMD3(.infinity,0,0)],triangles:[SIMD3<UInt32>(0,0,0)]))
     }

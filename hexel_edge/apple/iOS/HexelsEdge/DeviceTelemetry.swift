@@ -18,6 +18,13 @@ struct DeviceTelemetry: Codable, Sendable {
 }
 
 enum PlatformDeviceState {
+    static func canReconstruct(maxSeeds: Int) -> Bool {
+        let system = ProcessInfo.processInfo
+        let requiredMiB = maxSeeds > 50_000 ? 768 : (maxSeeds > 25_000 ? 576 : 192)
+        return !system.isLowPowerModeEnabled && system.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+            && os_proc_available_memory() >= requiredMiB * 1_048_576
+    }
+
     @MainActor static func capabilities() -> DeviceCapabilities {
         let device = MTLCreateSystemDefaultDevice()
         return DevicePolicy.capabilities(physicalBytes: ProcessInfo.processInfo.physicalMemory,

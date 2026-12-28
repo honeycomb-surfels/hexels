@@ -84,11 +84,17 @@ private struct BundleManifest: Decodable {
     let background: [Float]
     let frames: [SceneFrame]
     let recipeHint: String?
+    let visibility: HexelVisibility?
+    let photometricLoss: HexelPhotometricLoss?
+    let gradientStride: Int?
     enum CodingKeys: String, CodingKey {
         case variant, background, frames
         case schemaVersion = "schema_version", parameterLayout = "parameter_layout"
         case primitiveCount = "primitive_count", parametersFile = "parameters_file", viewOrderFile = "view_order_file"
         case recipeHint = "recipe_hint"
+        case visibility = "render_visibility"
+        case photometricLoss = "photometric_loss"
+        case gradientStride = "gradient_stride"
     }
 }
 
@@ -101,8 +107,17 @@ public struct SceneBundle {
     public let background: SIMD3<Float>
     public let fingerprint: String
     public let recipeHint: String
+    public let visibility: HexelVisibility
+    public let photometricLoss: HexelPhotometricLoss
+    public let gradientStride: Int
+    /// Use full gradients for the final detail pass. Absolute steps keep
+    /// pauses and restores from restarting the sampled phase.
+    public static let sampledStepLimit = 3_000
+    public func usesSampledGradients(step: Int) -> Bool {
+        gradientStride == 2 && step < Self.sampledStepLimit
+    }
 
-    public init(url: URL) throws {
+    public init(url: URL, maximumPrimitives: Int = 1_000_000) throws {
         let root = url.hasDirectoryPath || url.pathExtension != "json" ? url : url.deletingLastPathComponent()
         self.url = root.standardizedFileURL.resolvingSymlinksInPath()
         let manifestURL = try Self.localFile("manifest.json",root:self.url)
@@ -113,6 +128,10 @@ public struct SceneBundle {
         let hint = manifest.recipeHint ?? "standard"
         guard hint == "standard" || hint == "detail" else { throw HexelsError.invalid("Unsupported training recipe hint") }
         recipeHint = hint
+        visibility = manifest.visibility ?? .conservative
+        photometricLoss = manifest.photometricLoss ?? .meanSquaredError
+        gradientStride = manifest.gradientStride ?? 1
+        guard (1...2).contains(gradientStride) else { throw HexelsError.invalid("Unknown gradient stride") }
         guard manifest.schemaVersion == 1, manifest.variant == "v1",
               manifest.parameterLayout == "hexels_v1_log_wxyz_20",
               manifest.primitiveCount > 0, manifest.primitiveCount <= 1_000_000,
@@ -120,13 +139,18 @@ public struct SceneBundle {
               !manifest.frames.isEmpty, manifest.frames.count <= 2048 else {
             throw HexelsError.invalid("Unsupported or invalid Hexels bundle schema/budgets")
         }
+        guard manifest.primitiveCount <= maximumPrimitives else {
+            throw HexelsError.resourceLimit("This model has \(manifest.primitiveCount) Hexels. The current device budget allows \(maximumPrimitives).")
+        }
         frames = manifest.frames
         background = SIMD3(manifest.background[0], manifest.background[1], manifest.background[2])
         guard Set(frames.map(\.name)).count == frames.count else { throw HexelsError.invalid("Duplicate camera names") }
+        var imageURLs: [URL] = []
         for frame in frames {
+            try Task.checkCancellation()
             try frame.camera.validate()
             guard frame.split == "train" || frame.split == "test" else { throw HexelsError.invalid("Unknown camera split") }
-            _ = try Self.localFile(frame.image, root: self.url)
+            imageURLs.append(try Self.localFile(frame.image, root: self.url))
         }
         let parameterURL = try Self.localFile(manifest.parametersFile, root: self.url)
         initialParameters = try Self.readFloats(parameterURL, count: manifest.primitiveCount * 20)
@@ -145,10 +169,15 @@ public struct SceneBundle {
         try Self.validateParameters(initialParameters)
         var digest = SHA256()
         digest.update(data:metadata)
-        let assetRoot = self.url
-        for file in [parameterURL, orderURL] + (try manifest.frames.map { try Self.localFile($0.image,root:assetRoot) }) {
-            let input = try FileHandle(forReadingFrom:file); defer { try? input.close() }
-            while let block = try input.read(upToCount:65536), !block.isEmpty { digest.update(data:block) }
+        for file in [parameterURL, orderURL] + imageURLs {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let input = try FileHandle(forReadingFrom:file); defer { try? input.close() }
+                while let block = try input.read(upToCount:1_048_576), !block.isEmpty {
+                    try Task.checkCancellation()
+                    digest.update(data:block)
+                }
+            }
         }
         fingerprint = digest.finalize().map { String(format:"%02x",$0) }.joined()
     }
@@ -179,7 +208,8 @@ public struct SceneBundle {
         }
     }
 
-    static func validateParameters(_ parameters: [Float]) throws {
+    static func validateParameters<Parameters: RandomAccessCollection>(_ parameters: Parameters) throws
+    where Parameters.Index == Int, Parameters.Element == Float {
         guard !parameters.isEmpty, parameters.count % 20 == 0, parameters.allSatisfy(\.isFinite) else {
             throw HexelsError.invalid("Parameters must be finite contiguous V1 rows of 20 Float32 values")
         }
@@ -199,24 +229,67 @@ public struct SceneBundle {
               maxDecodedBytes > 0, frame.width * frame.height <= maxDecodedBytes / 20 else {
             throw HexelsError.resourceLimit("Decoded image exceeds its memory admission limit")
         }
+        let bytes = try decodeRGBA(frame: frame, width: frame.width, height: frame.height, thumbnail: false)
+        return floatPixels(bytes)
+    }
+
+    /// Decode one high-resolution source in RGBA8 and keep float storage per crop.
+    public func detailImage(for frame: SceneFrame, maxDecodedBytes: Int = 96 * 1024 * 1024) throws -> CaptureColorImage {
+        try frame.camera.validate()
+        guard frame.width <= 4096, frame.height <= 4096, frame.width * frame.height <= maxDecodedBytes / 8 else {
+            throw HexelsError.resourceLimit("Full-resolution color image exceeds the detail decode budget")
+        }
+        let bytes = try decodeRGBA(frame: frame, width: frame.width, height: frame.height, thumbnail: false)
+        return try CaptureColorImage(width: frame.width, height: frame.height, rgba: bytes)
+    }
+
+    /// ImageIO can subsample compressed inputs before conversion to Float32.
+    public func previewImage(for frame: SceneFrame, width: Int, height: Int,
+                             maxDecodedBytes: Int = 128 * 1024 * 1024) throws -> [SIMD4<Float>] {
+        try frame.camera.validate()
+        guard width > 0, height > 0, width <= min(frame.width, 2048), height <= min(frame.height, 2048),
+              maxDecodedBytes > width * height * 20,
+              frame.width * frame.height <= (maxDecodedBytes - width * height * 20) / 8 else {
+            throw HexelsError.resourceLimit("Calibrated preview exceeds the image decode budget")
+        }
+        return floatPixels(try decodeRGBA(frame: frame, width: width, height: height, thumbnail: true))
+    }
+
+    func decodeRGBA(frame: SceneFrame, width: Int, height: Int, thumbnail: Bool) throws -> [UInt8] {
         let file = try Self.localFile(frame.image, root: url)
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               (properties[kCGImagePropertyPixelWidth] as? Int) == frame.width,
-              (properties[kCGImagePropertyPixelHeight] as? Int) == frame.height,
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              (properties[kCGImagePropertyPixelHeight] as? Int) == frame.height else {
             throw HexelsError.invalid("Cannot decode calibrated image dimensions: \(frame.image)")
         }
-        var bytes = [UInt8](repeating: 0, count: frame.width * frame.height * 4)
+        let decoded: CGImage?
+        if thumbnail {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: false,
+                kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+            ]
+            decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        } else {
+            decoded = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+        guard let image = decoded else { throw HexelsError.invalid("Cannot decode calibrated image: \(frame.image)") }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let success = bytes.withUnsafeMutableBytes { storage -> Bool in
-            guard let context = CGContext(data: storage.baseAddress, width: frame.width, height: frame.height,
-                bitsPerComponent: 8, bytesPerRow: frame.width * 4, space: colorSpace,
+            guard let context = CGContext(data: storage.baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+            if thumbnail { context.interpolationQuality = .high }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
         guard success else { throw HexelsError.invalid("Cannot create image decode context") }
+        return bytes
+    }
+
+    private func floatPixels(_ bytes: [UInt8]) -> [SIMD4<Float>] {
         return stride(from: 0, to: bytes.count, by: 4).map { i in
             let a = Float(bytes[i+3]) / 255
             return SIMD4(Float(bytes[i])/255 + (1-a)*background.x,

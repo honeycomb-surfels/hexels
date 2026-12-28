@@ -7,28 +7,52 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		11F12A3A7DDF42D693F32AAA /* DepthModels in Resources */ = {isa = PBXBuildFile; fileRef = 61ACAAB97B344F76ABCD1123 /* DepthModels */; };
 		A10000000000000000000001 /* HexelsEdgeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* HexelsEdgeApp.swift */; };
 		A10000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* ContentView.swift */; };
 		A10000000000000000000003 /* EdgeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* EdgeModel.swift */; };
 		A10000000000000000000004 /* TrainingWorker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* TrainingWorker.swift */; };
+		A10000000000000000000015 /* MobileScenePreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* MobileScenePreparation.swift */; };
 		A10000000000000000000005 /* HexelsMetal in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000001 /* HexelsMetal */; };
+		A10000000000000000000006 /* ColmapSparse in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000002 /* ColmapSparse */; };
 		0939465D53C43C1E3795F921 /* DevicePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE4423CE68C21BE7B587E48E /* DevicePolicy.swift */; };
 		39452A0023343D99FB69F38B /* DeviceTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A9D368B2162E652F2E323B5 /* DeviceTelemetry.swift */; };
 		AEE67B3DA02A0024508ACB6D /* BenchmarkReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A9242C01FEB11F62C1BFAEB /* BenchmarkReport.swift */; };
 		1F0DDFE4FCD59E378D0209CF /* EdgeVisuals.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2F5F475D582B42521A3ABF4 /* EdgeVisuals.swift */; };
 		222F0DBFFE5EB23DCD3FD16F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6C36FFE920F24CEDB7CFDBFC /* Assets.xcassets */; };
+		5C1702A892A3493D9A48DE01 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 834BE472120B4B43A2935110 /* PrivacyInfo.xcprivacy */; };
+		1C11EA178A9F454782A472D4 /* renderer.js in Resources */ = {isa = PBXBuildFile; fileRef = 73814CB87D474C2897818DD3 /* renderer.js */; };
+		7B10A9C7AF56425F9F49936D /* viewer.js in Resources */ = {isa = PBXBuildFile; fileRef = 09CC72BD1D46410DA7E3C856 /* viewer.js */; };
+		852097C26F6841B4AC68854F /* scene.js in Resources */ = {isa = PBXBuildFile; fileRef = 6D20F67E9ECF4E639F9036CE /* scene.js */; };
+		FAA59288B2B047DFA3066437 /* style.css in Resources */ = {isa = PBXBuildFile; fileRef = 3452D4F0EA104CDFA89B4C7A /* style.css */; };
+		16407BF4F11448DEB47D4B6F /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = 1EC3540C26AC4BD9843258E0 /* index.html */; };
+		DE3007EB80BD497796176F29 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 1CCF405169B54371A371B601 /* LICENSE */; };
 		915F24644901FEF152357A8D /* CaptureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7088250414B4488C4EC91CD9 /* CaptureController.swift */; };
 		51EFE1AF7A75979C14AB60EF /* CaptureBundleRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC52E44778B1D2195C3E286 /* CaptureBundleRecorder.swift */; };
 		96C86C2CEEBE1CC8913E3270 /* CapturePixels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A45CF74E05DE4B6108222FE8 /* CapturePixels.swift */; };
 		78338859AC23AB0ED44D1459 /* CaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 554E02500944CB19A530429B /* CaptureView.swift */; };
 		1087B427FFE2B2FF9DB9ADE6 /* SurfacePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F25C8ADF0D3DA93B789D1F /* SurfacePreviewView.swift */; };
+		748AA4AEFD8B4BDF90BDF91D /* SceneExplorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99F7428363B44CEFB289C5C7 /* SceneExplorer.swift */; };
+		C470CBE6CEB941E1ADF3A11D /* OfflineViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9519A17D6D554974BA296CBB /* OfflineViewer.swift */; };
+		A28A3468A0FC4363B7145136 /* CaptureGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F7338853A34444B8247782D /* CaptureGuide.swift */; };
+		2E399B31209244AD9316B7BA /* ClipSampler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08637E6A3A2F4AAB9C1BC3E9 /* ClipSampler.swift */; };
+		C5D372CFDA1E44629EC0D667 /* MovieStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2F2CD49CA542CEA3B35C8D /* MovieStudio.swift */; };
+		648F8ECAE12947A6B2259BF3 /* MemoryMovie.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C3BCDB7373E4B67A3504870 /* MemoryMovie.swift */; };
+		2DE8CC15640C4F5C878FD7EC /* MemoryDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EF665E55C834BAC88F50071 /* MemoryDetail.swift */; };
+		8110B285E7094CB7A4342BEB /* MemoriesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9717EA1FE90B4CAD806CCADA /* MemoriesView.swift */; };
+		7890CBFA60F24FB8B2CCCDCB /* MemoryLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73D63758967C439BBCCF7C33 /* MemoryLibrary.swift */; };
+		DEDD89EADB43D2174DD6DEE0 /* SceneReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD9C83BCC5A509D2F83C19E5 /* SceneReview.swift */; };
+		DE1F9B94DFD11FCCEFAD3331 /* BackupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA3D5D0060CE9CCD841B705 /* BackupView.swift */; };
+		83071FBAD485706562D1588D /* MemoryArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C270E77C19A9675299CEFC9 /* MemoryArchive.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		61ACAAB97B344F76ABCD1123 /* DepthModels */ = {isa = PBXFileReference; lastKnownFileType = folder; path = DepthModels; sourceTree = "<group>"; };
 		A20000000000000000000001 /* HexelsEdgeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HexelsEdgeApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* EdgeModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EdgeModel.swift; sourceTree = "<group>"; };
 		A20000000000000000000004 /* TrainingWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingWorker.swift; sourceTree = "<group>"; };
+		A20000000000000000000015 /* MobileScenePreparation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileScenePreparation.swift; sourceTree = "<group>"; };
 		A20000000000000000000005 /* HexelsEdge.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HexelsEdge.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000007 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Signing.xcconfig; sourceTree = "<group>"; };
@@ -37,11 +61,30 @@
 		2A9242C01FEB11F62C1BFAEB /* BenchmarkReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchmarkReport.swift; sourceTree = "<group>"; };
 		E2F5F475D582B42521A3ABF4 /* EdgeVisuals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EdgeVisuals.swift; sourceTree = "<group>"; };
 		6C36FFE920F24CEDB7CFDBFC /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		834BE472120B4B43A2935110 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		73814CB87D474C2897818DD3 /* renderer.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../../../viewer/renderer.js"; sourceTree = "<group>"; };
+		09CC72BD1D46410DA7E3C856 /* viewer.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../../../viewer/viewer.js"; sourceTree = "<group>"; };
+		6D20F67E9ECF4E639F9036CE /* scene.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../../../viewer/scene.js"; sourceTree = "<group>"; };
+		3452D4F0EA104CDFA89B4C7A /* style.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = "../../../viewer/style.css"; sourceTree = "<group>"; };
+		1EC3540C26AC4BD9843258E0 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = "../../../viewer/index.html"; sourceTree = "<group>"; };
+		1CCF405169B54371A371B601 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = "../../../LICENSE"; sourceTree = "<group>"; };
 		7088250414B4488C4EC91CD9 /* CaptureController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureController.swift; sourceTree = "<group>"; };
 		5AC52E44778B1D2195C3E286 /* CaptureBundleRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureBundleRecorder.swift; sourceTree = "<group>"; };
 		A45CF74E05DE4B6108222FE8 /* CapturePixels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapturePixels.swift; sourceTree = "<group>"; };
 		554E02500944CB19A530429B /* CaptureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureView.swift; sourceTree = "<group>"; };
 		84F25C8ADF0D3DA93B789D1F /* SurfacePreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfacePreviewView.swift; sourceTree = "<group>"; };
+		99F7428363B44CEFB289C5C7 /* SceneExplorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneExplorer.swift; sourceTree = "<group>"; };
+		9519A17D6D554974BA296CBB /* OfflineViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OfflineViewer.swift"; sourceTree = "<group>"; };
+		7F7338853A34444B8247782D /* CaptureGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureGuide.swift; sourceTree = "<group>"; };
+		08637E6A3A2F4AAB9C1BC3E9 /* ClipSampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipSampler.swift; sourceTree = "<group>"; };
+		BC2F2CD49CA542CEA3B35C8D /* MovieStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieStudio.swift; sourceTree = "<group>"; };
+		3C3BCDB7373E4B67A3504870 /* MemoryMovie.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryMovie.swift; sourceTree = "<group>"; };
+		8EF665E55C834BAC88F50071 /* MemoryDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryDetail.swift; sourceTree = "<group>"; };
+		9717EA1FE90B4CAD806CCADA /* MemoriesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoriesView.swift; sourceTree = "<group>"; };
+		73D63758967C439BBCCF7C33 /* MemoryLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryLibrary.swift; sourceTree = "<group>"; };
+		AD9C83BCC5A509D2F83C19E5 /* SceneReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneReview.swift; sourceTree = "<group>"; };
+		BBA3D5D0060CE9CCD841B705 /* BackupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupView.swift; sourceTree = "<group>"; };
+		1C270E77C19A9675299CEFC9 /* MemoryArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryArchive.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -50,6 +93,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000005 /* HexelsMetal in Frameworks */,
+				A10000000000000000000006 /* ColmapSparse in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -61,6 +105,7 @@
 			children = (
 				A30000000000000000000002 /* HexelsEdge */,
 				A30000000000000000000003 /* Products */,
+				61ACAAB97B344F76ABCD1123 /* DepthModels */,
 				A20000000000000000000007 /* Signing.xcconfig */,
 			);
 			sourceTree = "<group>";
@@ -72,16 +117,36 @@
 				A20000000000000000000002 /* ContentView.swift */,
 				A20000000000000000000003 /* EdgeModel.swift */,
 				A20000000000000000000004 /* TrainingWorker.swift */,
+				A20000000000000000000015 /* MobileScenePreparation.swift */,
 				FE4423CE68C21BE7B587E48E /* DevicePolicy.swift */,
 				0A9D368B2162E652F2E323B5 /* DeviceTelemetry.swift */,
 				2A9242C01FEB11F62C1BFAEB /* BenchmarkReport.swift */,
 				E2F5F475D582B42521A3ABF4 /* EdgeVisuals.swift */,
 				6C36FFE920F24CEDB7CFDBFC /* Assets.xcassets */,
+				834BE472120B4B43A2935110 /* PrivacyInfo.xcprivacy */,
+				73814CB87D474C2897818DD3 /* renderer.js */,
+				09CC72BD1D46410DA7E3C856 /* viewer.js */,
+				6D20F67E9ECF4E639F9036CE /* scene.js */,
+				3452D4F0EA104CDFA89B4C7A /* style.css */,
+				1EC3540C26AC4BD9843258E0 /* index.html */,
+				1CCF405169B54371A371B601 /* LICENSE */,
 				7088250414B4488C4EC91CD9 /* CaptureController.swift */,
 				5AC52E44778B1D2195C3E286 /* CaptureBundleRecorder.swift */,
 				A45CF74E05DE4B6108222FE8 /* CapturePixels.swift */,
 				554E02500944CB19A530429B /* CaptureView.swift */,
 				84F25C8ADF0D3DA93B789D1F /* SurfacePreviewView.swift */,
+				99F7428363B44CEFB289C5C7 /* SceneExplorer.swift */,
+				9519A17D6D554974BA296CBB /* OfflineViewer.swift */,
+				7F7338853A34444B8247782D /* CaptureGuide.swift */,
+				08637E6A3A2F4AAB9C1BC3E9 /* ClipSampler.swift */,
+				BC2F2CD49CA542CEA3B35C8D /* MovieStudio.swift */,
+				3C3BCDB7373E4B67A3504870 /* MemoryMovie.swift */,
+				8EF665E55C834BAC88F50071 /* MemoryDetail.swift */,
+				9717EA1FE90B4CAD806CCADA /* MemoriesView.swift */,
+				73D63758967C439BBCCF7C33 /* MemoryLibrary.swift */,
+				AD9C83BCC5A509D2F83C19E5 /* SceneReview.swift */,
+				BBA3D5D0060CE9CCD841B705 /* BackupView.swift */,
+				1C270E77C19A9675299CEFC9 /* MemoryArchive.swift */,
 				A20000000000000000000006 /* Info.plist */,
 			);
 			path = HexelsEdge;
@@ -113,6 +178,7 @@
 			name = HexelsEdge;
 			packageProductDependencies = (
 				A90000000000000000000001 /* HexelsMetal */,
+				A90000000000000000000002 /* ColmapSparse */,
 			);
 			productName = HexelsEdge;
 			productReference = A20000000000000000000005 /* HexelsEdge.app */;
@@ -144,6 +210,7 @@
 			mainGroup = A30000000000000000000001;
 			packageReferences = (
 				A80000000000000000000001 /* XCLocalSwiftPackageReference ".." */,
+				A80000000000000000000002 /* XCRemoteSwiftPackageReference "colmap-metal" */,
 			);
 			productRefGroup = A30000000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -160,6 +227,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				222F0DBFFE5EB23DCD3FD16F /* Assets.xcassets in Resources */,
+				5C1702A892A3493D9A48DE01 /* PrivacyInfo.xcprivacy in Resources */,
+				1C11EA178A9F454782A472D4 /* renderer.js in Resources */,
+				7B10A9C7AF56425F9F49936D /* viewer.js in Resources */,
+				852097C26F6841B4AC68854F /* scene.js in Resources */,
+				FAA59288B2B047DFA3066437 /* style.css in Resources */,
+				16407BF4F11448DEB47D4B6F /* index.html in Resources */,
+				DE3007EB80BD497796176F29 /* LICENSE in Resources */,
+				11F12A3A7DDF42D693F32AAA /* DepthModels in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -175,10 +250,23 @@
 				96C86C2CEEBE1CC8913E3270 /* CapturePixels.swift in Sources */,
 				78338859AC23AB0ED44D1459 /* CaptureView.swift in Sources */,
 				1087B427FFE2B2FF9DB9ADE6 /* SurfacePreviewView.swift in Sources */,
+				748AA4AEFD8B4BDF90BDF91D /* SceneExplorer.swift in Sources */,
+				C470CBE6CEB941E1ADF3A11D /* OfflineViewer.swift in Sources */,
+				A28A3468A0FC4363B7145136 /* CaptureGuide.swift in Sources */,
+				2E399B31209244AD9316B7BA /* ClipSampler.swift in Sources */,
+				C5D372CFDA1E44629EC0D667 /* MovieStudio.swift in Sources */,
+				648F8ECAE12947A6B2259BF3 /* MemoryMovie.swift in Sources */,
+				2DE8CC15640C4F5C878FD7EC /* MemoryDetail.swift in Sources */,
+				8110B285E7094CB7A4342BEB /* MemoriesView.swift in Sources */,
+				7890CBFA60F24FB8B2CCCDCB /* MemoryLibrary.swift in Sources */,
+				DEDD89EADB43D2174DD6DEE0 /* SceneReview.swift in Sources */,
+				DE1F9B94DFD11FCCEFAD3331 /* BackupView.swift in Sources */,
+				83071FBAD485706562D1588D /* MemoryArchive.swift in Sources */,
 				A10000000000000000000001 /* HexelsEdgeApp.swift in Sources */,
 				A10000000000000000000002 /* ContentView.swift in Sources */,
 				A10000000000000000000003 /* EdgeModel.swift in Sources */,
 				A10000000000000000000004 /* TrainingWorker.swift in Sources */,
+				A10000000000000000000015 /* MobileScenePreparation.swift in Sources */,
 				1F0DDFE4FCD59E378D0209CF /* EdgeVisuals.swift in Sources */,
 				AEE67B3DA02A0024508ACB6D /* BenchmarkReport.swift in Sources */,
 				39452A0023343D99FB69F38B /* DeviceTelemetry.swift in Sources */,
@@ -195,6 +283,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_TESTABILITY = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				SDKROOT = iphoneos;
@@ -209,6 +298,7 @@
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -295,11 +385,27 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		A80000000000000000000002 /* XCRemoteSwiftPackageReference "colmap-metal" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/lanxinger/colmap-metal.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.1.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		A90000000000000000000001 /* HexelsMetal */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A80000000000000000000001 /* XCLocalSwiftPackageReference ".." */;
 			productName = HexelsMetal;
+		};
+		A90000000000000000000002 /* ColmapSparse */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A80000000000000000000002 /* XCRemoteSwiftPackageReference "colmap-metal" */;
+			productName = ColmapSparse;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -22,8 +22,26 @@ captures/
 checkpoints/
 *.hexstate
 *.hextrain
+*.hexview
+*.ply
+*.obj
+*.glb
+*.log
+*.xcactivitylog
+results/
+*.trace/
+*.ips
+photo_view_quality.json
+source_resolution_quality.json
+*.xcresult/
+telemetry.csv
+report.json
 
 # Optional Python environments/cache
 .venv/
 __pycache__/
 .pytest_cache/
+
+# Locally compiled optional Core ML weights
+*.mlmodelc/
+*.mlpackage/

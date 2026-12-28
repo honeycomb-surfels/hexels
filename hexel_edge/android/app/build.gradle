@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
+android {
+    namespace 'org.hexels.edge'
+    compileSdk 35
+    defaultConfig {
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+    // Only bundle the shared web app. Never include scenes dropped in viewer/.
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('viewer'))
+}
+
+tasks.register('bundleViewer', Sync) {
+    from('../../viewer') {
+        include 'index.html', 'style.css', 'scene.js', 'renderer.js', 'viewer.js'
+        filesMatching('index.html') {
+            filter { line -> line.replace('>Open scene</button>', '>Scenes</button>')
+                .replace('Choose a local .hexview file to see your own scene.',
+                         'Choose Scenes to open a file or build a stereo pair on Android 9+.') }
+        }
+    }
+    into(layout.buildDirectory.dir('viewer'))
+}
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn('bundleViewer') }

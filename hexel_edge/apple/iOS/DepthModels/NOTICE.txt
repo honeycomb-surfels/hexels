@@ -1,0 +1,4 @@
+The optional Depth Anything V2 Small model is by Lihe Yang and collaborators.
+Apple distributes the Core ML conversion under the Apache License, Version 2.0.
+https://developer.apple.com/machine-learning/models/
+https://huggingface.co/apple/coreml-depth-anything-v2-small

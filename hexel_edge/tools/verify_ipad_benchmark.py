@@ -20,6 +20,7 @@ import numpy as np
 
 STANDARD_RATES = [.0001]*3 + [.001]*2 + [.0005]*4 + [.0025]*3 + [.001]*6 + [.01, .001]
 DETAIL_RATES = [.000025]*3 + [.001]*2 + [.0001]*4 + [.01]*3 + [.002]*6 + [.02, .0005]
+PUBLISHED_V1_RATES = [.00016]*3 + [.005]*2 + [.001]*4 + [.01]*3 + [.005]*6 + [.1, .01]
 
 
 def digest_file(path: Path) -> str:
@@ -93,7 +94,16 @@ def verify(bundle: Path, checkpoint: Path, report_path: Path, telemetry: Path | 
     recipe = manifest.get("recipe_hint", "standard")
     if recipe not in {"standard", "detail"}:
         raise ValueError("Unknown input recipe")
+    loss = manifest.get("photometric_loss", "mean_squared_error")
+    visibility = manifest.get("render_visibility", "conservative")
+    if loss not in {"mean_squared_error", "published_v1"} or header.get("photometricLoss", "mean_squared_error") != loss:
+        raise ValueError("Invalid or mismatched checkpoint photometric loss")
+    if visibility not in {"conservative", "published_v1"} or header.get("visibility", "conservative") != visibility:
+        raise ValueError("Invalid or mismatched checkpoint visibility")
+    # TrainingConfiguration.rates uses the published loss's rates regardless of recipe.
     rates = DETAIL_RATES if recipe == "detail" else STANDARD_RATES
+    if loss == "published_v1":
+        rates = PUBLISHED_V1_RATES
     if not np.array_equal(np.asarray(header["learningRates"], dtype=np.float32), np.asarray(rates, dtype=np.float32)):
         raise ValueError("Checkpoint does not contain the declared recipe rates")
     payload = original[4+length:]
@@ -108,6 +118,7 @@ def verify(bundle: Path, checkpoint: Path, report_path: Path, telemetry: Path | 
         "schema_version": 1, "verification_status": "passed",
         "checkpoint_kind": checkpoint_kind, "checkpoint_step": header["step"],
         "primitive_count": len(rows), "recipe": recipe,
+        "photometric_loss": loss, "render_visibility": visibility,
         "raw_bundle_fingerprint": raw_context, "verified_experiment_context": context,
         "checkpoint_sha256": hashlib.sha256(original).hexdigest(),
         "tensor_payload_sha256": hashlib.sha256(payload).hexdigest(),
@@ -119,7 +130,7 @@ def verify(bundle: Path, checkpoint: Path, report_path: Path, telemetry: Path | 
         "status": report["status"], "quality_evaluations": report.get("evaluations", []),
         "battery_reported_valid": report["battery_measurement_valid"],
         "limits": ["Battery readings are coarse OS telemetry, not energy/power; thermal state is categorical, not temperature.",
-                   "Input calibration and seeds were prepared separately; this does not validate image-only on-device reconstruction."],
+                   "The checkpoint verifies training against the input bundle. Registration and seed provenance require separate evidence."],
     }
     initial = np.fromfile(bundle/manifest["parameters_file"], dtype="<f4").reshape(-1, 20)
     changes = rows.astype(np.float64) - initial

@@ -11,6 +11,9 @@ struct QualityEvaluation: Codable, Sendable {
     var mean_view_psnr_db: Double
     var per_view_psnr_db: [Double]
     var evaluation_long_edge: Int
+    var evaluation_width: Int? = nil
+    var evaluation_height: Int? = nil
+    var median_render_ms: Double? = nil
 }
 
 struct BenchmarkReport: Codable, Sendable {
@@ -25,9 +28,14 @@ struct BenchmarkReport: Codable, Sendable {
     var last_step: Int
     var warmup_steps = 0
     var training_seconds = 0.0
+    var sampled_backward_steps: Int?
+    var coarse_steps = 0
+    var recycled_hexels = 0
+    var exposure_adjusted_steps = 0
     var wall_seconds = 0.0
     var steps_per_second: Double?
     var selected_training_frames: [String]
+    var distinct_training_views: Int?
     var held_out_frames: [String]
     var image_long_edge: Int
     var evaluation_long_edge: Int
@@ -46,14 +54,19 @@ struct BenchmarkReport: Codable, Sendable {
     var settings: SceneSettings
     var bundle_fingerprint: String
     var checkpoint_context: String
+    var detail_crop_edge: Int? = nil
     var battery_note = "Battery level is coarse OS telemetry, not energy or power. Charging intervals invalidate drain comparisons. Thermal state is categorical, not a temperature."
+
+    mutating func recordGPUAllocation(_ bytes: Int) {
+        peak_gpu_bytes = max(peak_gpu_bytes, bytes)
+    }
 
     mutating func observe(_ sample: DeviceTelemetry, step: Int) {
         latest_telemetry = sample
         last_step = step
         wall_seconds = Date().timeIntervalSince(started_at)
         peak_footprint_bytes = max(peak_footprint_bytes, sample.footprintBytes)
-        peak_gpu_bytes = max(peak_gpu_bytes, sample.gpuBytes)
+        recordGPUAllocation(sample.gpuBytes)
         if battery_start_fraction == nil { battery_start_fraction = sample.batteryFraction }
         battery_end_fraction = sample.batteryFraction
         if sample.batteryFraction == nil { invalidateBattery("Battery level unavailable") }
@@ -96,7 +109,8 @@ struct BenchmarkReport: Codable, Sendable {
 }
 
 enum BenchmarkImages {
-    static func writePNG(_ pixels: [SIMD4<Float>], width: Int, height: Int, to url: URL) throws {
+    static func image(_ pixels: [SIMD4<Float>], width: Int, height: Int) throws -> CGImage {
+        guard pixels.count == width * height else { throw CocoaError(.fileReadCorruptFile) }
         var bytes = [UInt8](); bytes.reserveCapacity(pixels.count * 4)
         for pixel in pixels {
             for channel in 0..<3 {
@@ -105,11 +119,26 @@ enum BenchmarkImages {
             }
             bytes.append(255)
         }
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB),
+        return try rgba(bytes, width: width, height: height)
+    }
+
+    static func rgba(_ bytes: [UInt8], width: Int, height: Int) throws -> CGImage {
+        guard bytes.count == width * height * 4,
+              let provider = CGDataProvider(data: Data(bytes) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
                 bytesPerRow: width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
-                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
-              let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return image
+    }
+
+    static func writePNG(_ pixels: [SIMD4<Float>], width: Int, height: Int, to url: URL) throws {
+        try writePNG(image(pixels, width: width, height: height), to: url)
+    }
+
+    static func writePNG(_ image: CGImage, to url: URL) throws {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             throw CocoaError(.fileWriteUnknown)
         }
         CGImageDestinationAddImage(destination, image, nil)

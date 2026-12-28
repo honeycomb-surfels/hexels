@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111314">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Hexel Edge · Viewer</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="scene.js"></script>
+<script defer src="renderer.js"></script>
+<script defer src="viewer.js"></script>
+<body>
+  <header>
+    <svg width="28" height="32" viewBox="0 0 32 36" aria-hidden="true">
+      <path fill="#b7f0d1" d="M16 0 32 9v18l-16 9L0 27V9Z"/>
+      <path d="m7 13 9 5 9-5m-9 5v10" fill="none" stroke="#143625" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <strong>Hexel <small>EDGE</small></strong>
+    <button id="open">Open scene</button>
+    <input id="file" type="file" hidden>
+  </header>
+  <main>
+    <canvas tabindex="0" aria-label="3D scene" aria-describedby="hint"></canvas>
+    <button id="appearance" hidden aria-label="Photo texture" aria-pressed="true">Photo texture</button>
+    <button id="focus" aria-label="Hide controls" title="Hide controls">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <path d="M2 7V2h5m6 0h5v5m0 6v5h-5m-6 0H2v-5"/>
+      </svg>
+    </button>
+    <div id="error" hidden><span role="alert"></span><button id="close" aria-label="Dismiss error">×</button></div>
+  </main>
+  <footer>
+    <div id="info" aria-live="polite"></div>
+    <p id="caption">Choose a local .hexview file to see your own scene.</p>
+    <div id="tools" role="group" aria-label="Camera views">
+      <button id="prev" aria-label="Previous camera">‹</button>
+      <input id="view" type="range" min="1" value="1" aria-label="Camera">
+      <output id="number" for="view"></output>
+      <button id="next" aria-label="Next camera">›</button>
+    </div>
+    <div id="zoom" role="group" aria-label="Magnification">
+      <button id="minus" aria-label="Zoom out">−</button>
+      <output id="scale" aria-label="Zoom">1×</output>
+      <button id="plus" aria-label="Zoom in">+</button>
+      <button id="reset">Reset view</button>
+    </div>
+    <p id="hint">Drag to orbit · Pinch or scroll to zoom · Tap to hide controls</p>
+  </footer>
+</body>
+</html>

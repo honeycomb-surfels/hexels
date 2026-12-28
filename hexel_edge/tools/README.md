@@ -1,11 +1,9 @@
 # Local scene preparation and verification
 
-These optional Mac tools prepare calibrated inputs for the native engine and
-analyze exported reports. They use supplied poses; they do not implement
-image-only registration or send user scenes to a service. The downloader fetches
-only explicitly requested public DTU benchmark files.
+These tools prepare calibrated scenes on Mac and analyze device reports.
+For uncalibrated photos, start with the [iOS app](../apple/iOS/README.md).
 
-Run from the `hexel_edge` directory:
+Use Python 3.11 or newer from the `hexel_edge` directory.
 
 ```bash
 python3 -m venv .venv
@@ -14,8 +12,8 @@ python3 -m venv .venv
   --output outputs/synthetic32
 ```
 
-For an undistorted calibrated COLMAP scene with images and a text/binary
-`PINHOLE` or `SIMPLE_PINHOLE` sparse model:
+Use this command for undistorted COLMAP images and a text or binary
+`PINHOLE` or `SIMPLE_PINHOLE` model.
 
 ```bash
 .venv/bin/python tools/edge_bundle.py --source PATH_TO_SCENE \
@@ -23,13 +21,11 @@ For an undistorted calibrated COLMAP scene with images and a text/binary
   --output outputs/my_scene
 ```
 
-Use `--colmap-model sparse/1` for an explicit disconnected component. Camera
-records must match source images; distorted models need undistortion first.
-Initialization re-triangulates selected training tracks rather than silently
-using all-view point positions or colors. Supplied pose calibration can still
-have all-view provenance.
+Use `--colmap-model sparse/1` to choose a specific component. Camera records
+must match the source images. The tool triangulates points and samples colors
+from training tracks only. The supplied poses may still depend on all views.
 
-Optional public DTU acquisition and preparation:
+To download and prepare DTU Scan 24, run the following commands.
 
 ```bash
 .venv/bin/python tools/fetch_dtu_subset.py \
@@ -39,33 +35,67 @@ Optional public DTU acquisition and preparation:
   --output outputs/scan24_640
 ```
 
-The source revision is pinned and downloaded bytes are verified. Camera names
-reserve the evaluation pool before training subsampling. A visual hull is a
-coarse silhouette initialization, not MVS. Optional known-camera feature seeding
-requires `requirements-quality.txt`; inspect `edge_bundle.py --help` for its
-explicit settings. No dataset, trained model or private capture is distributed
-with these tools. Keep generated inputs and outputs outside version control.
+The downloader checks the files against a pinned revision. The preparation
+tool reserves test cameras by name before sampling training views. The
+command above initializes a coarse shape from silhouettes. For feature-based
+initialization, install `tools/requirements-quality.txt` and see
+`edge_bundle.py --help`.
 
-`verify_ipad_benchmark.py` checks exact saved context, rates, steps and tensor
-state against an original bundle/report. Its optional normalized comparison
-checkpoint is a separate header-only comparison copy, never the original device
-artifact. `summarize_device_benchmark.py` computes raw/report and display-image
-metrics and rejects invalid battery comparisons; install
-`requirements-analysis.txt` for plots. Both scripts document arguments with
-`--help`. Charge is coarse whole-device telemetry, not watts, and thermal state
-is not Celsius. Scene content stays local unless the user explicitly exports it.
+## Verify a device benchmark
 
-The preparation, quality and report tests live in the parent research repository.
-From that repository's root:
+`verify_ipad_benchmark.py` checks the checkpoint against the input bundle
+and device report. For a Mac replay, it can write a copy with a normalized
+header while preserving the tensors. `summarize_device_benchmark.py` computes
+image metrics and checks whether the device stayed unplugged. Install
+`tools/requirements-analysis.txt` for plots. Both scripts accept `--help`.
+
+## Tests
+
+Run the app tests from the repository root.
 
 ```bash
-hexel_edge/.venv/bin/python -m pytest -q \
-  tests/test_edge_bundle.py tests/test_edge_quality.py \
-  tests/test_device_benchmark_report.py tests/test_ipad_benchmark_verification.py
+hexel_edge/.venv/bin/python -m pytest -q hexel_edge/tools/tests
 ```
 
-Install `hexel_edge/tools/requirements-quality.txt` and
-`hexel_edge/tools/requirements-analysis.txt` into the same environment when running
-all four files. These tests use synthetic/local fixtures and require no dataset
-download or training run. See the [Apple engine guide](../apple/README.md) for the
-native bundle contract and runtime checks.
+## Score a photo-only reconstruction
+
+Reserve the test images before registration. In the development app, choose
+**Automatic** and import only the training images **from Files** with their
+original basenames. The Photos picker renames files. Copy the entire
+`Library/Application Support/HexelsEdge/Captures/<UUID>/scene` folder from
+the app data container for `PHOTO_SCENE`. Use a reference bundle containing
+`manifest.json` and the original images for `REFERENCE_BUNDLE`. For a
+`reference_poses.json` folder with test images only, add
+`--training-originals PATH_TO_TRAIN_PHOTOS` to the first command.
+
+Run from `hexel_edge` with fresh output directories.
+
+```bash
+.venv/bin/python tools/photo_holdout.py PHOTO_SCENE REFERENCE_BUNDLE outputs/paired
+swift run -c release --package-path apple hexels-bench train \
+  --bundle outputs/paired --steps 5000 --output outputs/photo-fit \
+  --memory-mib 512 --max-intersections 4000000
+swift run -c release --package-path apple hexels-bench photo-render \
+  --bundle outputs/paired --resume outputs/photo-fit/checkpoint.hextrain \
+  --output outputs/photo-views --memory-mib 512 --max-intersections 4000000
+```
+
+The alignment uses training cameras only. Keep the original filenames
+and image bytes. Exclude duplicates across splits. Use the paired bundle
+for both training and scoring on the Mac.
+
+### Check an existing iPhone or iPad fit on Mac
+
+Copy the original photo-only scene and its saved checkpoint to the Mac.
+Run the pairing command above to create `outputs/paired`. Use the effective
+training long edge recorded in the device report, for example 960 pixels.
+
+```bash
+swift run -c release --package-path apple hexels-bench score-device \
+  --bundle PHOTO_SCENE --resume PHOTO_SCENE/checkpoint.hexstate \
+  --evaluation outputs/paired --long-edge 960 --max-intersections 4000000 \
+  --output outputs/device-score
+```
+
+The command checks the scene and checkpoint, then scores the held-out
+views at source resolution. It reports raw and photo-assisted PSNR separately.

@@ -110,6 +110,39 @@ public enum SurfaceExport {
             label:"Hexels V1 hard-support independent surface patches; not fused or watertight; no optical alpha or soft tails; RGB clipped to encoded-sRGB bytes")
     }
 
+    /// The full patch mesh can exceed TriangleSurface's in-memory vertex cap.
+    /// Reuse its validated geometry in blocks and emit connectivity by global cell ID.
+    public static func writeHexelPatches(parameters: [Float], to url: URL, check: () throws -> Void = {}) throws {
+        guard !parameters.isEmpty, parameters.count.isMultiple(of: 20), parameters.count <= 20_000_000 else {
+            throw HexelsError.resourceLimit("Patch export requires 1 to 1,000,000 complete V1 rows")
+        }
+        let count = parameters.count / 20
+        try stream(to: url) { emit in
+            try emit("ply\nformat ascii 1.0\ncomment Hexels V1 independent hard-support patches\nelement vertex \(count*7)\nproperty float x\nproperty float y\nproperty float z\nproperty float nx\nproperty float ny\nproperty float nz\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face \(count*6)\nproperty list uchar uint vertex_indices\nend_header\n")
+            for start in stride(from: 0, to: count, by: 4096) {
+                try check()
+                let stop = min(count, start + 4096)
+                let patch = try hexelPatches(parameters: Array(parameters[(start*20)..<(stop*20)]))
+                try writeVertices(patch, emit: emit)
+            }
+            for cell in 0..<count {
+                if cell.isMultiple(of: 4096) { try check() }
+                let base = cell * 7
+                for i in 0..<6 { try emit("3 \(base) \(base+1+i) \(base+1+(i+1)%6)\n") }
+            }
+        }
+    }
+
+    private static func writeVertices(_ surface: TriangleSurface, emit: (String) throws -> Void) throws {
+        for index in surface.vertices.indices {
+            let p = surface.vertices[index]
+            var line = "\(p.x) \(p.y) \(p.z)"
+            if let n = surface.normals?[index] { line += " \(n.x) \(n.y) \(n.z)" }
+            if let c = surface.colors?[index] { line += " \(byte(c.x)) \(byte(c.y)) \(byte(c.z))" }
+            try emit(line+"\n")
+        }
+    }
+
     /// Stream ASCII PLY in bounded ~64KiB text chunks; write a new file atomically.
     public static func writePLY(_ surface: TriangleSurface, to url: URL) throws {
         try stream(to:url) { emit in
@@ -117,15 +150,93 @@ public enum SurfaceExport {
             if surface.normals != nil { try emit("property float nx\nproperty float ny\nproperty float nz\n") }
             if surface.colors != nil { try emit("property uchar red\nproperty uchar green\nproperty uchar blue\n") }
             try emit("element face \(surface.triangles.count)\nproperty list uchar uint vertex_indices\nend_header\n")
-            for index in surface.vertices.indices {
-                let p = surface.vertices[index]
-                var line = "\(p.x) \(p.y) \(p.z)"
-                if let n = surface.normals?[index] { line += " \(n.x) \(n.y) \(n.z)" }
-                if let c = surface.colors?[index] { line += " \(byte(c.x)) \(byte(c.y)) \(byte(c.z))" }
-                try emit(line+"\n")
-            }
+            try writeVertices(surface, emit: emit)
             for face in surface.triangles { try emit("3 \(face.x) \(face.y) \(face.z)\n") }
         }
+    }
+
+    /// Read the position-only, triangular OBJ written by the AR capture recorder.
+    public static func readCapturedOBJ(from url: URL) throws -> TriangleSurface {
+        let invalid = HexelsError.invalid("Invalid captured surface")
+        let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard info.isRegularFile == true, let size = info.fileSize, size <= 40 * 1024 * 1024 else { throw invalid }
+        var remaining = try String(contentsOf: url, encoding: .utf8)[...]
+        var vertices = [SIMD3<Float>](), faces = [SIMD3<UInt32>]()
+        while !remaining.isEmpty {
+            guard let end = remaining.utf8.prefix(2048).firstIndex(of: 10) else { throw invalid }
+            let row = remaining[..<end]
+            remaining = remaining[remaining.index(after: end)...]
+            if row.hasPrefix("#") { continue }
+            let fields = row.split(separator: " ")
+            guard fields.count == 4 else { throw invalid }
+            if fields[0] == "v", vertices.count < 250_000,
+               let x = Float(fields[1]), let y = Float(fields[2]), let z = Float(fields[3]) {
+                vertices.append(SIMD3(x, y, z))
+            } else if fields[0] == "f", faces.count < 500_000,
+                      let i = UInt32(fields[1]), let j = UInt32(fields[2]), let k = UInt32(fields[3]),
+                      min(i, j, k) > 0 {
+                faces.append(SIMD3(i - 1, j - 1, k - 1))
+            } else { throw invalid }
+        }
+        return try TriangleSurface(vertices: vertices, triangles: faces)
+    }
+
+    /// Read the app's fused PLY layout, including its encoded sRGB vertex colors.
+    public static func readFusedPLY(from url: URL) throws -> TriangleSurface {
+        let invalid = HexelsError.invalid("Invalid colored surface")
+        let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard info.isRegularFile == true, let size = info.fileSize, size <= 80 * 1024 * 1024 else { throw invalid }
+        var remaining = try String(contentsOf: url, encoding: .utf8)[...]
+        func line() throws -> Substring {
+            guard let end = remaining.utf8.prefix(1024).firstIndex(of: 10) else { throw invalid }
+            let row = remaining[..<end]
+            remaining = remaining[remaining.index(after: end)...]
+            return row
+        }
+        func count(_ prefix: String, limit: Int) throws -> Int {
+            let row = try line()
+            guard row.hasPrefix(prefix), let n = Int(row.dropFirst(prefix.count)), (1...limit).contains(n) else {
+                throw invalid
+            }
+            return n
+        }
+        guard try line() == "ply", try line() == "format ascii 1.0", try line().hasPrefix("comment ") else {
+            throw invalid
+        }
+        let vertexCount = try count("element vertex ", limit: 350_000)
+        for property in ["float x", "float y", "float z", "float nx", "float ny", "float nz",
+                         "uchar red", "uchar green", "uchar blue"] {
+            guard try line() == "property \(property)" else { throw invalid }
+        }
+        let faceCount = try count("element face ", limit: 1_000_000)
+        guard try line() == "property list uchar uint vertex_indices", try line() == "end_header" else {
+            throw invalid
+        }
+        var positions = [SIMD3<Float>](), normals = [SIMD3<Float>](), colors = [SIMD3<Float>]()
+        positions.reserveCapacity(vertexCount)
+        normals.reserveCapacity(vertexCount)
+        colors.reserveCapacity(vertexCount)
+        for i in 0..<vertexCount {
+            if i.isMultiple(of: 4096) { try Task.checkCancellation() }
+            let fields = try line().split(separator: " ")
+            guard fields.count == 9, let x = Float(fields[0]), let y = Float(fields[1]), let z = Float(fields[2]),
+                  let nx = Float(fields[3]), let ny = Float(fields[4]), let nz = Float(fields[5]),
+                  let r = UInt8(fields[6]), let g = UInt8(fields[7]), let b = UInt8(fields[8]) else { throw invalid }
+            positions.append(SIMD3(x, y, z))
+            normals.append(SIMD3(nx, ny, nz))
+            colors.append(SIMD3(Float(r), Float(g), Float(b)) / 255)
+        }
+        var faces = [SIMD3<UInt32>]()
+        faces.reserveCapacity(faceCount)
+        for i in 0..<faceCount {
+            if i.isMultiple(of: 4096) { try Task.checkCancellation() }
+            let fields = try line().split(separator: " ")
+            guard fields.count == 4, fields[0] == "3", let a = UInt32(fields[1]),
+                  let b = UInt32(fields[2]), let c = UInt32(fields[3]) else { throw invalid }
+            faces.append(SIMD3(a, b, c))
+        }
+        guard remaining.isEmpty else { throw invalid }
+        return try TriangleSurface(vertices: positions, normals: normals, colors: colors, triangles: faces)
     }
 
     /// Stream standard uncolored OBJ vertices/normals and 1-based face indices.
